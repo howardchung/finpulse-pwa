@@ -237,7 +237,7 @@
   { "pattern": "youtube", "categoryId": "subscriptions" },
   { "pattern": "apple.com/bill", "categoryId": "subscriptions" },
   { "pattern": "icloud", "categoryId": "subscriptions" },
-  { "pattern": "new york times", "categoryId": "subscriptions" },
+  { "pattern": "new york times", "categoryId": "entertainment" },
   { "pattern": "github", "categoryId": "subscriptions" },
   { "pattern": "google cloud", "categoryId": "business_exp" },
   { "pattern": "backblaze", "categoryId": "business_exp" },
