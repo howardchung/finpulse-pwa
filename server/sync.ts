@@ -352,7 +352,8 @@ export async function runBackgroundSimpleFinSync({
   const raw = fs.readFileSync(dataFile, 'utf-8');
   const state = JSON.parse(raw) as PersistedAppState;
 
-  if (!state.accessUrl) {
+  const accessUrl = (process.env.SIMPLEFIN_ACCESS_URL || state.accessUrl || '').trim();
+  if (!accessUrl) {
     return { skipped: true, reason: 'No SimpleFIN Access URL configured' };
   }
   if (state.backgroundSyncEnabled === false) {
@@ -360,7 +361,7 @@ export async function runBackgroundSimpleFinSync({
   }
 
   const startDate = Math.floor(Date.now() / 1000) - daysBack * 86400;
-  const { url, headers } = buildRequest(state.accessUrl, { startDate, pending: true });
+  const { url, headers } = buildRequest(accessUrl, { startDate, pending: true });
 
   const res = await fetchImpl(url, { method: 'GET', headers });
   if (!res.ok) {

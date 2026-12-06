@@ -327,7 +327,8 @@ export function createAppServer({
     if (!enableBackgroundSync) return null;
     try {
       const state = readPersistedState(dataFile) as PersistedAppState | null;
-      if (!state || !state.accessUrl || state.backgroundSyncEnabled === false) return null;
+      const hasUrl = Boolean(process.env.SIMPLEFIN_ACCESS_URL || state?.accessUrl);
+      if (!state || !hasUrl || state.backgroundSyncEnabled === false) return null;
       const base = state.lastSyncedAt || Date.now();
       return base + intervalMs;
     } catch {
@@ -362,6 +363,13 @@ export function createAppServer({
         console.log(
           `[SimpleFIN] Background daily sync completed (${result.accountsCount} accounts, ${result.transactionsCount} transactions)`
         );
+        if (githubStore) {
+          const freshState = readPersistedState(dataFile);
+          if (freshState) {
+            const dateStamp = new Date().toISOString().slice(0, 10);
+            await githubStore.push(freshState, `Daily SimpleFIN sync (${dateStamp})`);
+          }
+        }
       }
       return result;
     } catch (err) {
