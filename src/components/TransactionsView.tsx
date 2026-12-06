@@ -1,0 +1,555 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  CheckSquare,
+  Download,
+  Search,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import type { AppState, Transaction } from '../types';
+import { filterTransactionsByTimeframe, type TimeframeKey } from '../lib/analytics';
+import { formatCurrency, formatSignedCurrency } from '../lib/format';
+import { exportTransactionsAsCsv } from '../lib/storage';
+
+interface TransactionsViewProps {
+  state: AppState;
+  onCategorizeTransaction: (txId: string, categoryId: string) => void;
+  onBulkCategorizeTransactions: (
+    txIds: string[],
+    categoryId: string,
+    saveMerchantRules?: boolean
+  ) => void;
+  onApplyRuleToMerchant: (merchant: string, categoryId: string) => void;
+}
+
+type SortKey = 'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc' | 'amount_abs_desc';
+
+export const TransactionsView: React.FC<TransactionsViewProps> = ({
+  state,
+  onCategorizeTransaction,
+  onBulkCategorizeTransactions,
+  onApplyRuleToMerchant,
+}) => {
+  const [search, setSearch] = useState('');
+  const [accountFilter, setAccountFilter] = useState('all');
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [flowFilter, setFlowFilter] = useState<'all' | 'expense' | 'income' | 'uncategorized' | 'pending'>('all');
+  const [timeframe, setTimeframe] = useState<TimeframeKey>('12m');
+  const [sortBy, setSortBy] = useState<SortKey>('date_desc');
+  const [pageSize, setPageSize] = useState(50);
+
+  // Multi-select / bulk edit state
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkCategoryId, setBulkCategoryId] = useState<string>(
+    state.categories[0]?.id || 'uncategorized'
+  );
+  const [bulkSaveRules, setBulkSaveRules] = useState(false);
+  const [bulkStatusMsg, setBulkStatusMsg] = useState<string | null>(null);
+  const lastClickedIdxRef = useRef<number | null>(null);
+
+  const [rulePrompt, setRulePrompt] = useState<{
+    merchant: string;
+    categoryId: string;
+    categoryName: string;
+    matchingCount: number;
+  } | null>(null);
+
+  const catMap = useMemo(
+    () => new Map(state.categories.map((c) => [c.id, c])),
+    [state.categories]
+  );
+
+  const filtered = useMemo(() => {
+    const byTime = filterTransactionsByTimeframe(state.transactions, timeframe);
+    const q = search.trim().toLowerCase();
+
+    const list = byTime.filter((tx) => {
+      if (accountFilter !== 'all' && tx.accountId !== accountFilter) return false;
+      if (categoryFilter !== 'all' && tx.categoryId !== categoryFilter) return false;
+      if (flowFilter === 'expense' && tx.amount >= 0) return false;
+      if (flowFilter === 'income' && tx.amount <= 0) return false;
+      if (flowFilter === 'uncategorized' && tx.categoryId !== 'uncategorized') return false;
+      if (flowFilter === 'pending' && !tx.pending) return false;
+      if (q) {
+        const hay = `${tx.merchant} ${tx.description} ${tx.payee} ${tx.accountName} ${tx.amount}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    return [...list].sort((a, b) => {
+      switch (sortBy) {
+        case 'date_asc':
+          return a.timestamp - b.timestamp;
+        case 'amount_desc':
+          return b.amount - a.amount;
+        case 'amount_asc':
+          return a.amount - b.amount;
+        case 'amount_abs_desc':
+          return Math.abs(b.amount) - Math.abs(a.amount);
+        case 'date_desc':
+        default:
+          return b.timestamp - a.timestamp;
+      }
+    });
+  }, [state.transactions, timeframe, search, accountFilter, categoryFilter, flowFilter, sortBy]);
+
+  const totals = useMemo(() => {
+    let inflow = 0;
+    let outflow = 0;
+    for (const tx of filtered) {
+      const cat = catMap.get(tx.categoryId);
+      if (cat?.kind === 'transfer') continue;
+      if (tx.amount >= 0) inflow += tx.amount;
+      else outflow += Math.abs(tx.amount);
+    }
+    return { inflow, outflow, net: inflow - outflow };
+  }, [filtered, catMap]);
+
+  const visibleTxs = filtered.slice(0, pageSize);
+
+  const allVisibleSelected =
+    visibleTxs.length > 0 && visibleTxs.every((tx) => selectedIds.has(tx.id));
+
+  const toggleRow = (idx: number, txId: string, shiftKey: boolean) => {
+    setBulkStatusMsg(null);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (shiftKey && lastClickedIdxRef.current !== null) {
+        const start = Math.min(lastClickedIdxRef.current, idx);
+        const end = Math.max(lastClickedIdxRef.current, idx);
+        const shouldSelect = !prev.has(txId);
+        for (let i = start; i <= end; i++) {
+          const item = visibleTxs[i];
+          if (!item) continue;
+          if (shouldSelect) next.add(item.id);
+          else next.delete(item.id);
+        }
+      } else {
+        if (next.has(txId)) next.delete(txId);
+        else next.add(txId);
+      }
+      return next;
+    });
+    lastClickedIdxRef.current = idx;
+  };
+
+  const toggleSelectAllVisible = () => {
+    setBulkStatusMsg(null);
+    if (allVisibleSelected) {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const tx of visibleTxs) next.delete(tx.id);
+        return next;
+      });
+    } else {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const tx of visibleTxs) next.add(tx.id);
+        return next;
+      });
+    }
+  };
+
+  const selectAllFiltered = () => {
+    setBulkStatusMsg(null);
+    setSelectedIds(new Set(filtered.map((t) => t.id)));
+  };
+
+  const handleBulkApply = () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    onBulkCategorizeTransactions(ids, bulkCategoryId, bulkSaveRules);
+    const catName = catMap.get(bulkCategoryId)?.name || bulkCategoryId;
+    setBulkStatusMsg(
+      `Updated ${ids.length} transaction${ids.length === 1 ? '' : 's'} to ${catName}${
+        bulkSaveRules ? ' and saved merchant auto-rules' : ''
+      }.`
+    );
+    setSelectedIds(new Set());
+    setBulkSaveRules(false);
+  };
+
+  const handleCategoryChange = (tx: Transaction, newCategoryId: string) => {
+    onCategorizeTransaction(tx.id, newCategoryId);
+    const matchingCount = state.transactions.filter(
+      (t) => t.merchant.toLowerCase() === tx.merchant.toLowerCase() && t.categoryId !== newCategoryId
+    ).length;
+    if (matchingCount > 0) {
+      setRulePrompt({
+        merchant: tx.merchant,
+        categoryId: newCategoryId,
+        categoryName: catMap.get(newCategoryId)?.name || newCategoryId,
+        matchingCount,
+      });
+    }
+  };
+
+  return (
+    <>
+      {rulePrompt && (
+        <div className="banner banner-info">
+          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Sparkles size={15} />
+            Apply <strong>{rulePrompt.categoryName}</strong> to all{' '}
+            <strong>{rulePrompt.matchingCount}</strong> other transactions from{' '}
+            <strong>{rulePrompt.merchant}</strong> and save as an auto-rule?
+          </span>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button
+              className="btn btn-primary btn-sm"
+              onClick={() => {
+                onApplyRuleToMerchant(rulePrompt.merchant, rulePrompt.categoryId);
+                setRulePrompt(null);
+              }}
+            >
+              Apply to All & Save Rule
+            </button>
+            <button className="btn btn-sm" onClick={() => setRulePrompt(null)}>
+              Just This One
+            </button>
+          </div>
+        </div>
+      )}
+
+      {bulkStatusMsg && (
+        <div
+          className="banner"
+          style={{ background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#065f46' }}
+        >
+          <span>{bulkStatusMsg}</span>
+          <button className="btn btn-ghost btn-sm" onClick={() => setBulkStatusMsg(null)}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {/* Bulk Edit Action Bar */}
+      {selectedIds.size > 0 && (
+        <div
+          className="banner banner-info"
+          style={{
+            position: 'sticky',
+            top: 66,
+            zIndex: 15,
+            boxShadow: 'var(--shadow-md)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700 }}>
+              <CheckSquare size={15} />
+              {selectedIds.size} selected
+            </span>
+            {filtered.length > selectedIds.size && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={selectAllFiltered}
+              >
+                Select all {filtered.length} matching
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setSelectedIds(new Set())}
+            >
+              Clear
+            </button>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <select
+              className="select"
+              value={bulkCategoryId}
+              onChange={(e) => setBulkCategoryId(e.target.value)}
+              aria-label="Bulk target category"
+            >
+              {state.categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <label
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                fontSize: 12,
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={bulkSaveRules}
+                onChange={(e) => setBulkSaveRules(e.target.checked)}
+              />
+              Save merchant rules
+            </label>
+            <button type="button" className="btn btn-primary btn-sm" onClick={handleBulkApply}>
+              Apply to {selectedIds.size}
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="card">
+        <div className="card-header">
+          <div>
+            <h3 className="card-title">All Connected Transactions</h3>
+            <p className="card-subtitle num">
+              Showing {filtered.length} transactions · Inflow{' '}
+              <span className="text-emerald">{formatCurrency(totals.inflow)}</span> · Outflow{' '}
+              <span className="text-rose">{formatCurrency(totals.outflow)}</span>
+              {' · '}
+              <span>Tip: Shift-click checkboxes to select a range</span>
+            </p>
+          </div>
+          <button className="btn btn-sm" onClick={() => exportTransactionsAsCsv(state)}>
+            <Download size={13} /> Export CSV
+          </button>
+        </div>
+
+        {/* Filter bar */}
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: 10,
+            marginBottom: 16,
+            alignItems: 'center',
+          }}
+        >
+          <div style={{ position: 'relative', flex: '1 1 220px' }}>
+            <Search
+              size={14}
+              style={{
+                position: 'absolute',
+                left: 10,
+                top: '50%',
+                transform: 'translateY(-50%)',
+                color: '#94a3b8',
+              }}
+            />
+            <input
+              className="input"
+              style={{ width: '100%', paddingLeft: 32 }}
+              placeholder="Search merchant, description, amount..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+
+          <select
+            className="select"
+            value={accountFilter}
+            onChange={(e) => setAccountFilter(e.target.value)}
+            aria-label="Filter by account"
+          >
+            <option value="all">All Accounts</option>
+            {state.accounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            className="select"
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            aria-label="Filter by category"
+          >
+            <option value="all">All Categories</option>
+            {state.categories.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            className="select"
+            value={flowFilter}
+            onChange={(e) => setFlowFilter(e.target.value as typeof flowFilter)}
+            aria-label="Filter by type"
+          >
+            <option value="all">All Types</option>
+            <option value="expense">Expenses Only</option>
+            <option value="income">Income Only</option>
+            <option value="uncategorized">Uncategorized</option>
+            <option value="pending">Pending</option>
+          </select>
+
+          <select
+            className="select"
+            value={timeframe}
+            onChange={(e) => setTimeframe(e.target.value as TimeframeKey)}
+            aria-label="Timeframe"
+          >
+            <option value="this_month">This Month</option>
+            <option value="last_month">Last Month</option>
+            <option value="3m">Last 3 Months</option>
+            <option value="6m">Last 6 Months</option>
+            <option value="ytd">Year to Date</option>
+            <option value="12m">Last 12 Months</option>
+            <option value="all">All Time</option>
+          </select>
+
+          <select
+            className="select"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as SortKey)}
+            aria-label="Sort transactions"
+          >
+            <option value="date_desc">Sort: Date (Newest)</option>
+            <option value="date_asc">Sort: Date (Oldest)</option>
+            <option value="amount_abs_desc">Sort: Largest Amount</option>
+            <option value="amount_asc">Sort: Amount (Low → High)</option>
+            <option value="amount_desc">Sort: Amount (High → Low)</option>
+          </select>
+        </div>
+
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style={{ width: 34 }}>
+                  <input
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    onChange={toggleSelectAllVisible}
+                    aria-label="Select all visible transactions"
+                  />
+                </th>
+                <th
+                  style={{ cursor: 'pointer', userSelect: 'none' }}
+                  onClick={() => setSortBy((s) => (s === 'date_desc' ? 'date_asc' : 'date_desc'))}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    Date
+                    {sortBy === 'date_desc' ? (
+                      <ArrowDown size={12} />
+                    ) : sortBy === 'date_asc' ? (
+                      <ArrowUp size={12} />
+                    ) : (
+                      <ArrowUpDown size={12} opacity={0.45} />
+                    )}
+                  </span>
+                </th>
+                <th>Merchant / Description</th>
+                <th>Account</th>
+                <th>Category</th>
+                <th
+                  className="text-right"
+                  style={{ cursor: 'pointer', userSelect: 'none' }}
+                  onClick={() =>
+                    setSortBy((s) =>
+                      s === 'amount_abs_desc'
+                        ? 'amount_asc'
+                        : s === 'amount_asc'
+                        ? 'amount_desc'
+                        : 'amount_abs_desc'
+                    )
+                  }
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, justifyContent: 'flex-end' }}>
+                    Amount
+                    {sortBy === 'amount_desc' || sortBy === 'amount_abs_desc' ? (
+                      <ArrowDown size={12} />
+                    ) : sortBy === 'amount_asc' ? (
+                      <ArrowUp size={12} />
+                    ) : (
+                      <ArrowUpDown size={12} opacity={0.45} />
+                    )}
+                  </span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibleTxs.length === 0 ? (
+                <tr>
+                  <td colSpan={6} style={{ textAlign: 'center', padding: 32, color: 'var(--text-muted)' }}>
+                    No transactions match your filters.
+                  </td>
+                </tr>
+              ) : (
+                visibleTxs.map((tx, idx) => {
+                  const cat = catMap.get(tx.categoryId);
+                  const isSelected = selectedIds.has(tx.id);
+                  return (
+                    <tr
+                      key={tx.id}
+                      style={isSelected ? { background: 'var(--primary-soft)' } : undefined}
+                    >
+                      <td>
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => {}}
+                          onClick={(e) => toggleRow(idx, tx.id, e.shiftKey)}
+                          aria-label={`Select ${tx.merchant}`}
+                        />
+                      </td>
+                      <td className="num text-muted" style={{ whiteSpace: 'nowrap' }}>
+                        {tx.date}
+                      </td>
+                      <td>
+                        <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
+                          {tx.merchant}
+                          {tx.pending && <span className="badge badge-amber">Pending</span>}
+                        </div>
+                        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{tx.description}</div>
+                      </td>
+                      <td style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                        {tx.accountName}
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span
+                            className="cat-dot"
+                            style={{ background: cat?.color || '#94a3b8' }}
+                          />
+                          <select
+                            className="cat-select"
+                            value={tx.categoryId}
+                            onChange={(e) => handleCategoryChange(tx, e.target.value)}
+                            aria-label={`Category for ${tx.merchant}`}
+                          >
+                            {state.categories.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </td>
+                      <td
+                        className={`text-right num ${tx.amount >= 0 ? 'text-emerald' : ''}`}
+                        style={{ fontWeight: 600, whiteSpace: 'nowrap' }}
+                      >
+                        {formatSignedCurrency(tx.amount)}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {filtered.length > visibleTxs.length && (
+          <div style={{ textAlign: 'center', marginTop: 16 }}>
+            <button className="btn" onClick={() => setPageSize((s) => s + 50)}>
+              Load More ({filtered.length - visibleTxs.length} remaining)
+            </button>
+          </div>
+        )}
+      </div>
+    </>
+  );
+};

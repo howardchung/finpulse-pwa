@@ -1,0 +1,576 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  BarChart3,
+  Download,
+  Landmark,
+  LayoutDashboard,
+  PieChart,
+  Receipt,
+  RefreshCw,
+  Settings2,
+  Tags,
+  TrendingUp,
+  WifiOff,
+} from 'lucide-react';
+import type {
+  Account,
+  AccountType,
+  AppState,
+  Category,
+  CategoryRule,
+  NetWorthSnapshot,
+  TaxConfig,
+} from './types';
+import {
+  fetchServerState,
+  loadAppState,
+  saveAppState,
+  saveServerState,
+} from './lib/storage';
+import { createDemoState } from './lib/demoData';
+import { mergeSimpleFinPayload, syncSimpleFinAccounts } from './lib/simplefin';
+import { matchCategory } from './lib/categories';
+import { formatRelativeTime } from './lib/format';
+import { DashboardView } from './components/DashboardView';
+import { TransactionsView } from './components/TransactionsView';
+import { NetWorthView } from './components/NetWorthView';
+import { CashFlowView } from './components/CashFlowView';
+import { BreakdownView } from './components/BreakdownView';
+import { TaxEstimateView } from './components/TaxEstimateView';
+import { CategoriesView } from './components/CategoriesView';
+import { SimpleFinModal } from './components/SimpleFinModal';
+import { ExportModal } from './components/ExportModal';
+
+type TabKey =
+  | 'dashboard'
+  | 'transactions'
+  | 'networth'
+  | 'cashflow'
+  | 'breakdown'
+  | 'tax'
+  | 'categories';
+
+const NAV_ITEMS: Array<{ key: TabKey; label: string; shortLabel: string; icon: React.FC<{ size?: number }> }> = [
+  { key: 'dashboard', label: 'Overview', shortLabel: 'Home', icon: LayoutDashboard },
+  { key: 'transactions', label: 'Transactions', shortLabel: 'Txns', icon: Receipt },
+  { key: 'networth', label: 'Net Worth', shortLabel: 'Worth', icon: TrendingUp },
+  { key: 'cashflow', label: 'Monthly Cash Flow', shortLabel: 'Flow', icon: BarChart3 },
+  { key: 'breakdown', label: 'Category & Merchant', shortLabel: 'Split', icon: PieChart },
+  { key: 'tax', label: 'Federal Tax Est.', shortLabel: 'Taxes', icon: Landmark },
+  { key: 'categories', label: 'Categories & Rules', shortLabel: 'Rules', icon: Tags },
+];
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+export const App: React.FC = () => {
+  const [state, setState] = useState<AppState>(() => loadAppState());
+  const [tab, setTab] = useState<TabKey>('dashboard');
+  const [showSyncModal, setShowSyncModal] = useState(false);
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [quickSyncing, setQuickSyncing] = useState(false);
+  const [isOffline, setIsOffline] = useState(() => !navigator.onLine);
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [serverSyncStatus, setServerSyncStatus] = useState<'loading' | 'saved' | 'saving' | 'offline'>('loading');
+  const hydratedFromServerRef = useRef(false);
+  const skipNextServerSaveRef = useRef(false);
+
+  // Hydrate from server on startup (server is source of truth; migrate local state if server is empty)
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetchServerState();
+        if (cancelled) return;
+        hydratedFromServerRef.current = true;
+        if (res.exists && res.state) {
+          skipNextServerSaveRef.current = true;
+          setState(res.state);
+          saveAppState(res.state);
+          setServerSyncStatus('saved');
+        } else {
+          // Seed server with current local state
+          await saveServerState(state);
+          if (!cancelled) setServerSyncStatus('saved');
+        }
+      } catch {
+        if (!cancelled) {
+          hydratedFromServerRef.current = true;
+          setServerSyncStatus('offline');
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Persist state to localStorage (offline cache) + debounced sync to local server
+  useEffect(() => {
+    saveAppState(state);
+
+    if (!hydratedFromServerRef.current) return;
+    if (skipNextServerSaveRef.current) {
+      skipNextServerSaveRef.current = false;
+      return;
+    }
+    if (isOffline) {
+      setServerSyncStatus('offline');
+      return;
+    }
+
+    setServerSyncStatus('saving');
+    const timer = window.setTimeout(async () => {
+      try {
+        await saveServerState(state);
+        setServerSyncStatus('saved');
+      } catch {
+        setServerSyncStatus('offline');
+      }
+    }, 400);
+
+    return () => window.clearTimeout(timer);
+  }, [state, isOffline]);
+
+  // Online / offline listeners
+  useEffect(() => {
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  // PWA install prompt listener
+  useEffect(() => {
+    const handler = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    window.addEventListener('beforeinstallprompt', handler);
+    return () => window.removeEventListener('beforeinstallprompt', handler);
+  }, []);
+
+  const handleInstallPwa = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    await installPrompt.userChoice;
+    setInstallPrompt(null);
+  };
+
+  const handleQuickSync = async () => {
+    if (!state.accessUrl) {
+      setShowSyncModal(true);
+      return;
+    }
+    setQuickSyncing(true);
+    try {
+      const startDate = Math.floor(Date.now() / 1000) - 90 * 86400;
+      const payload = await syncSimpleFinAccounts(state.accessUrl, { startDate, pending: true });
+      setState((prev) => mergeSimpleFinPayload(prev, payload, prev.accessUrl));
+    } catch {
+      setShowSyncModal(true);
+    } finally {
+      setQuickSyncing(false);
+    }
+  };
+
+  const handleCategorizeTransaction = (txId: string, categoryId: string) => {
+    setState((prev) => ({
+      ...prev,
+      transactions: prev.transactions.map((t) =>
+        t.id === txId ? { ...t, categoryId, manualCategory: true } : t
+      ),
+    }));
+  };
+
+  const handleBulkCategorizeTransactions = (
+    txIds: string[],
+    categoryId: string,
+    saveMerchantRules = false
+  ) => {
+    if (txIds.length === 0) return;
+    const idSet = new Set(txIds);
+    setState((prev) => {
+      let nextRules = prev.rules;
+      if (saveMerchantRules) {
+        const merchants = new Set<string>();
+        for (const tx of prev.transactions) {
+          if (idSet.has(tx.id) && tx.merchant) {
+            merchants.add(tx.merchant);
+          }
+        }
+        nextRules = [...prev.rules];
+        for (const merchant of merchants) {
+          const lower = merchant.toLowerCase();
+          const existingIdx = nextRules.findIndex((r) => r.pattern.toLowerCase() === lower);
+          if (existingIdx >= 0) {
+            nextRules[existingIdx] = { ...nextRules[existingIdx], categoryId };
+          } else {
+            nextRules.unshift({
+              id: `rule_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              pattern: merchant,
+              categoryId,
+              matchField: 'merchant',
+            });
+          }
+        }
+      }
+
+      return {
+        ...prev,
+        rules: nextRules,
+        transactions: prev.transactions.map((t) =>
+          idSet.has(t.id) ? { ...t, categoryId, manualCategory: true } : t
+        ),
+      };
+    });
+  };
+
+  const handleApplyRuleToMerchant = (merchant: string, categoryId: string) => {
+    const lower = merchant.toLowerCase();
+    setState((prev) => {
+      const existingRule = prev.rules.find(
+        (r) => r.pattern.toLowerCase() === lower
+      );
+      const nextRules = existingRule
+        ? prev.rules.map((r) => (r.id === existingRule.id ? { ...r, categoryId } : r))
+        : [
+            {
+              id: `rule_${Date.now()}`,
+              pattern: merchant,
+              categoryId,
+              matchField: 'merchant' as const,
+            },
+            ...prev.rules,
+          ];
+
+      return {
+        ...prev,
+        rules: nextRules,
+        transactions: prev.transactions.map((t) =>
+          t.merchant.toLowerCase() === lower ? { ...t, categoryId, manualCategory: true } : t
+        ),
+      };
+    });
+  };
+
+  const handleUpdateAccountType = (accountId: string, type: AccountType) => {
+    setState((prev) => ({
+      ...prev,
+      accounts: prev.accounts.map((a) => (a.id === accountId ? { ...a, type } : a)),
+    }));
+  };
+
+  const handleAddManualAccount = (account: Omit<Account, 'id' | 'balanceDate' | 'isManual'>) => {
+    const newAcc: Account = {
+      ...account,
+      id: `manual_${Date.now()}`,
+      balanceDate: Math.floor(Date.now() / 1000),
+      isManual: true,
+    };
+    setState((prev) => ({
+      ...prev,
+      accounts: [...prev.accounts, newAcc],
+    }));
+  };
+
+  const handleDeleteManualAccount = (accountId: string) => {
+    setState((prev) => ({
+      ...prev,
+      accounts: prev.accounts.filter((a) => a.id !== accountId),
+    }));
+  };
+
+  const handleUpdateManualAccount = (
+    accountId: string,
+    patch: Partial<Pick<Account, 'name' | 'balance' | 'propertyMeta'>>
+  ) => {
+    setState((prev) => ({
+      ...prev,
+      accounts: prev.accounts.map((a) =>
+        a.id === accountId
+          ? { ...a, ...patch, balanceDate: Math.floor(Date.now() / 1000) }
+          : a
+      ),
+    }));
+  };
+
+  const handleAddManualSnapshot = (snapshot: NetWorthSnapshot) => {
+    setState((prev) => {
+      const next = [...prev.snapshots.filter((s) => s.date !== snapshot.date), snapshot].sort(
+        (a, b) => a.date.localeCompare(b.date)
+      );
+      return { ...prev, snapshots: next };
+    });
+  };
+
+  const handleUpdateTaxConfig = (patch: Partial<TaxConfig>) => {
+    setState((prev) => ({
+      ...prev,
+      taxConfig: { ...prev.taxConfig, ...patch },
+    }));
+  };
+
+  const handleAddCategory = (cat: Omit<Category, 'id'>) => {
+    const id = `cat_${Date.now()}`;
+    setState((prev) => ({
+      ...prev,
+      categories: [...prev.categories, { ...cat, id }],
+    }));
+  };
+
+  const handleUpdateCategoryBudget = (categoryId: string, monthlyBudget: number | undefined) => {
+    setState((prev) => ({
+      ...prev,
+      categories: prev.categories.map((c) =>
+        c.id === categoryId ? { ...c, monthlyBudget } : c
+      ),
+    }));
+  };
+
+  const handleDeleteCategory = (categoryId: string) => {
+    setState((prev) => ({
+      ...prev,
+      categories: prev.categories.filter((c) => c.id !== categoryId),
+      transactions: prev.transactions.map((t) =>
+        t.categoryId === categoryId ? { ...t, categoryId: 'uncategorized' } : t
+      ),
+    }));
+  };
+
+  const handleAddRule = (rule: Omit<CategoryRule, 'id'>) => {
+    setState((prev) => ({
+      ...prev,
+      rules: [{ ...rule, id: `rule_${Date.now()}` }, ...prev.rules],
+    }));
+  };
+
+  const handleDeleteRule = (ruleId: string) => {
+    setState((prev) => ({
+      ...prev,
+      rules: prev.rules.filter((r) => r.id !== ruleId),
+    }));
+  };
+
+  const handleRerunAutoCategorize = () => {
+    let updated = 0;
+    setState((prev) => {
+      const nextTxs = prev.transactions.map((t) => {
+        if (t.manualCategory) return t;
+        const matched = matchCategory(t, prev.rules);
+        if (matched !== t.categoryId) {
+          updated++;
+          return { ...t, categoryId: matched };
+        }
+        return t;
+      });
+      return { ...prev, transactions: nextTxs };
+    });
+    return updated;
+  };
+
+  const currentNav = NAV_ITEMS.find((n) => n.key === tab) || NAV_ITEMS[0];
+
+  return (
+    <div className="app-shell">
+      {/* Desktop Sidebar */}
+      <aside className="sidebar">
+        <div className="brand">
+          <div className="brand-icon">FP</div>
+          <div>
+            <div className="brand-title">FinPulse</div>
+            <div className="brand-sub">SimpleFIN Money PWA</div>
+          </div>
+        </div>
+
+        <nav className="nav-list">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.key}
+                className={`nav-item ${tab === item.key ? 'active' : ''}`}
+                onClick={() => setTab(item.key)}
+              >
+                <Icon size={17} />
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="sidebar-footer">
+          <div className="sync-status-pill">
+            <span style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+              <span className={`status-dot ${state.demoMode ? 'demo' : 'live'}`} />
+              {state.demoMode ? 'Demo Data' : 'SimpleFIN Live'}
+            </span>
+            <span style={{ fontSize: 11, color: '#94a3b8' }}>
+              {formatRelativeTime(state.lastSyncedAt)}
+            </span>
+          </div>
+          <div style={{ fontSize: 11, color: '#94a3b8', padding: '0 4px' }}>
+            Storage:{' '}
+            {serverSyncStatus === 'saved'
+              ? 'Saved to server'
+              : serverSyncStatus === 'saving'
+              ? 'Saving to server...'
+              : serverSyncStatus === 'loading'
+              ? 'Loading...'
+              : 'Local cache (offline)'}
+          </div>
+          <button
+            className="btn"
+            style={{
+              background: 'rgba(255,255,255,0.08)',
+              borderColor: 'rgba(255,255,255,0.12)',
+              color: '#fff',
+              width: '100%',
+            }}
+            onClick={() => setShowSyncModal(true)}
+          >
+            <Settings2 size={14} /> SimpleFIN Settings
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <div className="main-area">
+        <header className="topbar">
+          <h1 className="topbar-title">{currentNav.label}</h1>
+          <div className="topbar-actions">
+            {isOffline && (
+              <span className="badge badge-amber">
+                <WifiOff size={12} /> Offline Mode
+              </span>
+            )}
+            {installPrompt && (
+              <button className="btn btn-sm" onClick={handleInstallPwa}>
+                <Download size={13} /> Install App
+              </button>
+            )}
+            <button className="btn btn-sm" onClick={() => setShowExportModal(true)}>
+              <Download size={13} /> Export
+            </button>
+            <button
+              className="btn btn-primary btn-sm"
+              onClick={handleQuickSync}
+              disabled={quickSyncing || isOffline}
+            >
+              <RefreshCw size={13} className={quickSyncing ? 'spin' : ''} />
+              {state.accessUrl ? (quickSyncing ? 'Syncing...' : 'Sync SimpleFIN') : 'Connect SimpleFIN'}
+            </button>
+          </div>
+        </header>
+
+        <main className="page-content">
+          {tab === 'dashboard' && (
+            <DashboardView
+              state={state}
+              onNavigate={(k) => setTab(k as TabKey)}
+              onOpenSync={() => setShowSyncModal(true)}
+            />
+          )}
+          {tab === 'transactions' && (
+            <TransactionsView
+              state={state}
+              onCategorizeTransaction={handleCategorizeTransaction}
+              onBulkCategorizeTransactions={handleBulkCategorizeTransactions}
+              onApplyRuleToMerchant={handleApplyRuleToMerchant}
+            />
+          )}
+          {tab === 'networth' && (
+            <NetWorthView
+              state={state}
+              onUpdateAccountType={handleUpdateAccountType}
+              onAddManualAccount={handleAddManualAccount}
+              onUpdateManualAccount={handleUpdateManualAccount}
+              onDeleteManualAccount={handleDeleteManualAccount}
+              onAddManualSnapshot={handleAddManualSnapshot}
+            />
+          )}
+          {tab === 'cashflow' && <CashFlowView state={state} />}
+          {tab === 'breakdown' && (
+            <BreakdownView
+              state={state}
+              onCategorizeTransaction={handleCategorizeTransaction}
+            />
+          )}
+          {tab === 'tax' && (
+            <TaxEstimateView state={state} onUpdateTaxConfig={handleUpdateTaxConfig} />
+          )}
+          {tab === 'categories' && (
+            <CategoriesView
+              state={state}
+              onAddCategory={handleAddCategory}
+              onUpdateCategoryBudget={handleUpdateCategoryBudget}
+              onDeleteCategory={handleDeleteCategory}
+              onAddRule={handleAddRule}
+              onDeleteRule={handleDeleteRule}
+              onRerunAutoCategorize={handleRerunAutoCategorize}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Mobile Bottom Navigation */}
+      <nav className="mobile-nav" aria-label="Primary navigation">
+        {NAV_ITEMS.slice(0, 6).map((item) => {
+          const Icon = item.icon;
+          return (
+            <button
+              key={item.key}
+              className={`mobile-nav-btn ${tab === item.key ? 'active' : ''}`}
+              onClick={() => setTab(item.key)}
+            >
+              <Icon size={18} />
+              <span>{item.shortLabel}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* SimpleFIN Connection Modal */}
+      {showSyncModal && (
+        <SimpleFinModal
+          state={state}
+          onClose={() => setShowSyncModal(false)}
+          onSyncSuccess={(payload, url) => {
+            setState((prev) => mergeSimpleFinPayload(prev, payload, url));
+          }}
+          onToggleBackgroundSync={(enabled) => {
+            setState((prev) => ({ ...prev, backgroundSyncEnabled: enabled }));
+          }}
+          onDisconnect={() => {
+            setState((prev) => ({
+              ...prev,
+              accessUrl: '',
+              syncErrors: [],
+            }));
+          }}
+          onLoadDemo={() => {
+            setState(createDemoState());
+          }}
+        />
+      )}
+
+      {/* Export & Backup Modal */}
+      {showExportModal && (
+        <ExportModal
+          state={state}
+          onClose={() => setShowExportModal(false)}
+          onImportState={(restored) => setState(restored)}
+        />
+      )}
+    </div>
+  );
+};
+
+export default App;

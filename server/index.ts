@@ -1,0 +1,627 @@
+import http, { type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  runBackgroundSimpleFinSync,
+  type BackgroundSyncResult,
+  type BackgroundSyncStatus,
+  type PersistedAppState,
+} from './sync.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PROJECT_ROOT = path.resolve(__dirname, '..');
+const DIST_DIR = path.resolve(PROJECT_ROOT, 'dist');
+const DEFAULT_DATA_FILE =
+  process.env.FINPULSE_DATA_FILE || path.resolve(PROJECT_ROOT, 'data', 'state.json');
+
+export interface SimpleFinAccountsRequestOptions {
+  startDate?: number | string | null;
+  endDate?: number | string | null;
+  pending?: boolean;
+}
+
+export interface SimpleFinAccountsRequest {
+  url: string;
+  headers: Record<string, string>;
+}
+
+export interface KingCountyPropertyResult {
+  pin: string;
+  address: string;
+  city: string;
+  zip: string;
+  landValue: number;
+  improvementValue: number;
+  totalValue: number;
+  propertyUse: string;
+  lotSqFt: number;
+  fetchedAt: number;
+}
+
+export interface AppServerOptions {
+  fetchImpl?: typeof fetch;
+  dataFile?: string;
+  enableBackgroundSync?: boolean;
+  syncIntervalHours?: number;
+}
+
+function readPersistedState(dataFile: string): Record<string, unknown> | null {
+  if (!fs.existsSync(dataFile)) {
+    return null;
+  }
+  const raw = fs.readFileSync(dataFile, 'utf-8');
+  return JSON.parse(raw) as Record<string, unknown>;
+}
+
+function writePersistedState(dataFile: string, state: unknown): void {
+  const dir = path.dirname(dataFile);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
+  const tmpFile = `${dataFile}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(state, null, 2), { encoding: 'utf-8', mode: 0o600 });
+  fs.renameSync(tmpFile, dataFile);
+}
+
+const MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+};
+
+function sendJson(res: ServerResponse, status: number, data: unknown): void {
+  const body = JSON.stringify(data);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  res.end(body);
+}
+
+async function readJsonBody(
+  req: IncomingMessage,
+  maxBytes = 1024 * 256
+): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > maxBytes) {
+      throw new Error('Request payload too large');
+    }
+    chunks.push(buf);
+  }
+  const raw = Buffer.concat(chunks).toString('utf-8').trim();
+  if (!raw) return {};
+  return JSON.parse(raw) as Record<string, unknown>;
+}
+
+/**
+ * Validate that a URL is an HTTPS URL (prevents non-HTTP/local-file SSRF).
+ */
+export function validateHttpsUrl(rawUrl: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error('Invalid URL format');
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error('Only HTTPS SimpleFIN URLs are supported');
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '::1' ||
+    host.endsWith('.local')
+  ) {
+    throw new Error('Localhost URLs are not allowed for SimpleFIN endpoints');
+  }
+  return parsed;
+}
+
+/**
+ * Decode a SimpleFIN Setup Token (Base64-encoded Claim URL).
+ */
+export function decodeSetupToken(setupToken: unknown): string {
+  const cleaned = String(setupToken || '').trim();
+  if (!cleaned) {
+    throw new Error('Setup token is required');
+  }
+  let claimUrl: string;
+  try {
+    claimUrl = Buffer.from(cleaned, 'base64').toString('utf-8').trim();
+  } catch {
+    throw new Error('Setup token is not valid Base64');
+  }
+  validateHttpsUrl(claimUrl);
+  return claimUrl;
+}
+
+/**
+ * Build the SimpleFIN /accounts request URL and Basic Auth header from an Access URL.
+ */
+export function buildSimpleFinAccountsRequest(
+  accessUrl: string,
+  { startDate, endDate, pending = true }: SimpleFinAccountsRequestOptions = {}
+): SimpleFinAccountsRequest {
+  const parsed = validateHttpsUrl(accessUrl);
+  const username = decodeURIComponent(parsed.username || '');
+  const password = decodeURIComponent(parsed.password || '');
+
+  const basePath = parsed.pathname.replace(/\/+$/, '');
+  const target = new URL(`${parsed.origin}${basePath}/accounts`);
+  target.searchParams.set('version', '2');
+  if (startDate !== undefined && startDate !== null && startDate !== '') {
+    target.searchParams.set('start-date', String(Math.floor(Number(startDate))));
+  }
+  if (endDate !== undefined && endDate !== null && endDate !== '') {
+    target.searchParams.set('end-date', String(Math.floor(Number(endDate))));
+  }
+  if (pending) {
+    target.searchParams.set('pending', '1');
+  }
+
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+  if (username || password) {
+    const encoded = Buffer.from(`${username}:${password}`, 'utf-8').toString('base64');
+    headers.Authorization = `Basic ${encoded}`;
+  }
+
+  return { url: target.toString(), headers };
+}
+
+const KING_COUNTY_PARCELS_URL =
+  'https://gismaps.kingcounty.gov/arcgis/rest/services/Property/KingCo_PropertyInfo/MapServer/2/query';
+
+const STREET_ABBREVS = new Map<string, string>([
+  ['STREET', 'ST'],
+  ['AVENUE', 'AVE'],
+  ['ROAD', 'RD'],
+  ['DRIVE', 'DR'],
+  ['LANE', 'LN'],
+  ['COURT', 'CT'],
+  ['PLACE', 'PL'],
+  ['BOULEVARD', 'BLVD'],
+  ['PARKWAY', 'PKWY'],
+  ['CIRCLE', 'CIR'],
+  ['TERRACE', 'TER'],
+  ['NORTH', 'N'],
+  ['SOUTH', 'S'],
+  ['EAST', 'E'],
+  ['WEST', 'W'],
+  ['NORTHEAST', 'NE'],
+  ['NORTHWEST', 'NW'],
+  ['SOUTHEAST', 'SE'],
+  ['SOUTHWEST', 'SW'],
+]);
+
+/**
+ * Builds a safe ArcGIS SQL WHERE clause for King County Assessor parcel lookup
+ * by either 10-digit PIN or street address (with optional ZIP).
+ */
+export function buildKingCountyWhereClause(rawQuery: unknown): string {
+  const input = String(rawQuery || '').trim();
+  if (!input) {
+    throw new Error('Please enter a King County street address or 10-digit Parcel ID (PIN).');
+  }
+
+  // Check if input is a 10-digit King County PIN (e.g. "1985200495" or "198520-0495")
+  const digitsOnly = input.replace(/[-\s]/g, '');
+  if (/^\d{10}$/.test(digitsOnly)) {
+    return `PIN = '${digitsOnly}'`;
+  }
+
+  // Extract optional 5-digit ZIP code
+  const zipMatch = input.match(/\b(98\d{3})\b/);
+  const zip = zipMatch ? zipMatch[1] : null;
+
+  // Take street portion before first comma (strips ", Seattle, WA 98109")
+  let street = input.split(',')[0].trim();
+  if (zip) {
+    street = street.replace(new RegExp(`\\b${zip}\\b`, 'g'), '').trim();
+  }
+  // Remove trailing state/city words if user didn't use commas
+  street = street.replace(/\b(WA|WASHINGTON)\s*$/i, '').trim();
+
+  // Sanitize to safe alphanumeric + spaces for ArcGIS SQL
+  const tokens = street
+    .toUpperCase()
+    .replace(/[^A-Z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((tok) => STREET_ABBREVS.get(tok) || tok);
+
+  if (tokens.length === 0) {
+    throw new Error('Please enter a valid street address or 10-digit PIN.');
+  }
+
+  const normalizedStreet = tokens.join(' ');
+  const clauses = [`UPPER(ADDR_FULL) LIKE '%${normalizedStreet}%'`];
+  if (zip) {
+    clauses.push(`ZIP5 = '${zip}'`);
+  }
+  return clauses.join(' AND ');
+}
+
+function serveStatic(req: IncomingMessage, res: ServerResponse): void {
+  if (!fs.existsSync(DIST_DIR)) {
+    res.writeHead(404, { 'Content-Type': 'text/plain' });
+    res.end('Frontend not built yet. Run "npm run build" or use "npm run dev".');
+    return;
+  }
+
+  const reqUrl = new URL(req.url || '/', 'http://localhost');
+  let pathname = decodeURIComponent(reqUrl.pathname);
+  if (pathname === '/') pathname = '/index.html';
+
+  const filePath = path.resolve(DIST_DIR, `.${pathname}`);
+  if (!filePath.startsWith(DIST_DIR)) {
+    res.writeHead(403);
+    res.end('Forbidden');
+    return;
+  }
+
+  let resolvedPath = filePath;
+  if (!fs.existsSync(resolvedPath) || fs.statSync(resolvedPath).isDirectory()) {
+    resolvedPath = path.join(DIST_DIR, 'index.html');
+  }
+
+  const ext = path.extname(resolvedPath).toLowerCase();
+  const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+  const headers: Record<string, string> = { 'Content-Type': contentType };
+
+  if (pathname === '/sw.js') {
+    headers['Cache-Control'] = 'no-cache';
+    headers['Service-Worker-Allowed'] = '/';
+  } else if (pathname.startsWith('/assets/')) {
+    headers['Cache-Control'] = 'public, max-age=31536000, immutable';
+  } else {
+    headers['Cache-Control'] = 'no-cache';
+  }
+
+  fs.readFile(resolvedPath, (err, content) => {
+    if (err) {
+      res.writeHead(500);
+      res.end('Internal server error');
+      return;
+    }
+    res.writeHead(200, headers);
+    res.end(content);
+  });
+}
+
+export function createAppServer({
+  fetchImpl = fetch,
+  dataFile = DEFAULT_DATA_FILE,
+  enableBackgroundSync = true,
+  syncIntervalHours = Number(process.env.SIMPLEFIN_SYNC_INTERVAL_HOURS || 24),
+}: AppServerOptions = {}): Server {
+  const intervalMs = Math.max(1, syncIntervalHours) * 60 * 60 * 1000;
+  const syncStatus: BackgroundSyncStatus = {
+    enabled: enableBackgroundSync,
+    intervalHours: Math.max(1, syncIntervalHours),
+    inProgress: false,
+    lastRunAt: null,
+    lastStatus: 'idle',
+    lastError: null,
+    nextRunAt: null,
+  };
+
+  function computeNextRunAt(): number | null {
+    if (!enableBackgroundSync) return null;
+    try {
+      const state = readPersistedState(dataFile) as PersistedAppState | null;
+      if (!state || !state.accessUrl || state.backgroundSyncEnabled === false) return null;
+      const base = state.lastSyncedAt || Date.now();
+      return base + intervalMs;
+    } catch {
+      return null;
+    }
+  }
+
+  async function triggerBackgroundSync(force = false): Promise<BackgroundSyncResult> {
+    if (syncStatus.inProgress) {
+      return { skipped: true, reason: 'Sync already in progress' };
+    }
+    if (!force) {
+      const next = computeNextRunAt();
+      if (!next || Date.now() < next) {
+        syncStatus.nextRunAt = next;
+        return { skipped: true, reason: 'Not due yet' };
+      }
+    }
+
+    syncStatus.inProgress = true;
+    try {
+      const result = await runBackgroundSimpleFinSync({
+        dataFile,
+        buildRequest: buildSimpleFinAccountsRequest,
+        fetchImpl,
+      });
+      syncStatus.lastRunAt = Date.now();
+      syncStatus.lastStatus = result.skipped ? 'skipped' : 'ok';
+      syncStatus.lastError = null;
+      syncStatus.nextRunAt = computeNextRunAt();
+      if (!result.skipped) {
+        console.log(
+          `[SimpleFIN] Background daily sync completed (${result.accountsCount} accounts, ${result.transactionsCount} transactions)`
+        );
+      }
+      return result;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Background sync failed';
+      syncStatus.lastRunAt = Date.now();
+      syncStatus.lastStatus = 'error';
+      syncStatus.lastError = msg;
+      syncStatus.nextRunAt = Date.now() + 60 * 60 * 1000; // retry in 1 hour on error
+      console.error(`[SimpleFIN] Background sync error: ${msg}`);
+      return { error: msg };
+    } finally {
+      syncStatus.inProgress = false;
+    }
+  }
+
+  // Check every 15 minutes whether the daily SimpleFIN sync is due
+  let schedulerTimer: NodeJS.Timeout | null = null;
+  if (enableBackgroundSync) {
+    syncStatus.nextRunAt = computeNextRunAt();
+    schedulerTimer = setInterval(() => {
+      void triggerBackgroundSync(false);
+    }, 15 * 60 * 1000);
+    schedulerTimer.unref();
+  }
+
+  const server = http.createServer(async (req, res) => {
+    const reqUrl = new URL(req.url || '/', 'http://localhost');
+    const { pathname } = reqUrl;
+
+    // Health check
+    if (req.method === 'GET' && pathname === '/api/health') {
+      return sendJson(res, 200, {
+        ok: true,
+        service: 'finpulse-simplefin-proxy',
+        dataFile,
+        timestamp: Date.now(),
+      });
+    }
+
+    // Read persisted app state from disk
+    if (req.method === 'GET' && pathname === '/api/state') {
+      try {
+        const state = readPersistedState(dataFile);
+        if (!state) {
+          return sendJson(res, 200, { exists: false, state: null });
+        }
+        const stat = fs.statSync(dataFile);
+        return sendJson(res, 200, {
+          exists: true,
+          state,
+          updatedAt: stat.mtimeMs,
+        });
+      } catch (err) {
+        return sendJson(res, 500, {
+          error: err instanceof Error ? err.message : 'Failed to read persisted state',
+        });
+      }
+    }
+
+    // Persist app state atomically to disk (0600 permissions)
+    if (req.method === 'PUT' && pathname === '/api/state') {
+      try {
+        const body = await readJsonBody(req, 1024 * 1024 * 10); // up to 10 MB
+        const state = (body.state ?? body) as Record<string, unknown>;
+        if (
+          !state ||
+          !Array.isArray(state.accounts) ||
+          !Array.isArray(state.transactions) ||
+          !Array.isArray(state.categories)
+        ) {
+          return sendJson(res, 400, {
+            error:
+              'Invalid state payload: accounts, transactions, and categories arrays are required',
+          });
+        }
+        writePersistedState(dataFile, state);
+        return sendJson(res, 200, { ok: true, updatedAt: Date.now() });
+      } catch (err) {
+        return sendJson(res, 400, {
+          error: err instanceof Error ? err.message : 'Failed to save state',
+        });
+      }
+    }
+
+    // Claim a SimpleFIN Setup Token -> returns Access URL
+    if (req.method === 'POST' && pathname === '/api/simplefin/claim') {
+      try {
+        const body = await readJsonBody(req);
+        const claimUrl = decodeSetupToken(body.setupToken);
+
+        const claimRes = await fetchImpl(claimUrl, {
+          method: 'POST',
+          headers: { 'Content-Length': '0' },
+        });
+
+        if (!claimRes.ok) {
+          const text = await claimRes.text().catch(() => '');
+          return sendJson(res, claimRes.status === 403 ? 403 : 502, {
+            error:
+              claimRes.status === 403
+                ? 'This SimpleFIN Setup Token is invalid or has already been claimed. Generate a new Setup Token at bridge.simplefin.org.'
+                : `SimpleFIN claim failed (HTTP ${claimRes.status}): ${text.slice(0, 200)}`,
+          });
+        }
+
+        const accessUrl = (await claimRes.text()).trim();
+        validateHttpsUrl(accessUrl);
+        return sendJson(res, 200, { accessUrl });
+      } catch (err) {
+        return sendJson(res, 400, {
+          error: err instanceof Error ? err.message : 'Failed to claim SimpleFIN setup token',
+        });
+      }
+    }
+
+    // Sync accounts & transactions from SimpleFIN Access URL
+    if (req.method === 'POST' && pathname === '/api/simplefin/sync') {
+      try {
+        const body = await readJsonBody(req);
+        if (typeof body.accessUrl !== 'string' || !body.accessUrl) {
+          return sendJson(res, 400, { error: 'accessUrl is required' });
+        }
+
+        const { url, headers } = buildSimpleFinAccountsRequest(body.accessUrl, {
+          startDate: body.startDate as number | string | undefined,
+          endDate: body.endDate as number | string | undefined,
+          pending: body.pending !== false,
+        });
+
+        const sfRes = await fetchImpl(url, { method: 'GET', headers });
+
+        if (!sfRes.ok) {
+          const text = await sfRes.text().catch(() => '');
+          return sendJson(res, sfRes.status === 403 ? 403 : 502, {
+            error:
+              sfRes.status === 403
+                ? 'SimpleFIN Access URL was rejected (403). Access may have been revoked in SimpleFIN Bridge.'
+                : `SimpleFIN sync failed (HTTP ${sfRes.status}): ${text.slice(0, 200)}`,
+          });
+        }
+
+        const payload = (await sfRes.json()) as Record<string, unknown>;
+        return sendJson(res, 200, {
+          accounts: Array.isArray(payload.accounts) ? payload.accounts : [],
+          errors: Array.isArray(payload.errors) ? payload.errors : [],
+          errlist: Array.isArray(payload.errlist) ? payload.errlist : [],
+          connections: Array.isArray(payload.connections) ? payload.connections : [],
+          syncedAt: Date.now(),
+        });
+      } catch (err) {
+        return sendJson(res, 400, {
+          error: err instanceof Error ? err.message : 'Failed to sync from SimpleFIN',
+        });
+      }
+    }
+
+    // Background SimpleFIN sync schedule status
+    if (req.method === 'GET' && pathname === '/api/simplefin/schedule') {
+      syncStatus.nextRunAt = computeNextRunAt();
+      return sendJson(res, 200, syncStatus);
+    }
+
+    // Trigger a server-side background SimpleFIN sync immediately
+    if (req.method === 'POST' && pathname === '/api/simplefin/background-sync') {
+      const result = await triggerBackgroundSync(true);
+      if (result.error) {
+        return sendJson(res, 502, { ...result, status: syncStatus });
+      }
+      return sendJson(res, 200, { ...result, status: syncStatus });
+    }
+
+    // Lookup approximate property value from King County Assessor GIS API
+    if (req.method === 'POST' && pathname === '/api/property/king-county') {
+      try {
+        const body = await readJsonBody(req);
+        const where = buildKingCountyWhereClause(body.query);
+
+        const target = new URL(KING_COUNTY_PARCELS_URL);
+        target.searchParams.set('where', where);
+        target.searchParams.set(
+          'outFields',
+          'PIN,ADDR_FULL,POSTALCTYNAME,CTYNAME,ZIP5,APPRLNDVAL,APPR_IMPR,PREUSE_DESC,LOTSQFT'
+        );
+        target.searchParams.set('returnGeometry', 'false');
+        target.searchParams.set('resultRecordCount', '10');
+        target.searchParams.set('f', 'json');
+
+        const kcRes = await fetchImpl(target.toString(), {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+        });
+
+        if (!kcRes.ok) {
+          return sendJson(res, 502, {
+            error: `King County Assessor API returned HTTP ${kcRes.status}`,
+          });
+        }
+
+        const data = (await kcRes.json()) as {
+          error?: { message?: string };
+          features?: Array<{ attributes?: Record<string, unknown> }>;
+        };
+        if (data.error) {
+          return sendJson(res, 502, {
+            error: data.error.message || 'King County Assessor query failed',
+          });
+        }
+
+        const features = Array.isArray(data.features) ? data.features : [];
+        const results: KingCountyPropertyResult[] = features
+          .map((f) => {
+            const a = f.attributes || {};
+            const landValue = Number(a.APPRLNDVAL || 0);
+            const improvementValue = Number(a.APPR_IMPR || 0);
+            const totalValue = landValue + improvementValue;
+            return {
+              pin: String(a.PIN || '').trim(),
+              address: String(a.ADDR_FULL || '').trim(),
+              city: String(a.POSTALCTYNAME || a.CTYNAME || '').trim(),
+              zip: String(a.ZIP5 || '').trim(),
+              landValue,
+              improvementValue,
+              totalValue,
+              propertyUse: String(a.PREUSE_DESC || '').trim(),
+              lotSqFt: Number(a.LOTSQFT || 0),
+              fetchedAt: Date.now(),
+            };
+          })
+          .filter((r) => r.pin || r.address);
+
+        return sendJson(res, 200, { results });
+      } catch (err) {
+        return sendJson(res, 400, {
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Failed to look up King County property valuation',
+        });
+      }
+    }
+
+    if (pathname.startsWith('/api/')) {
+      return sendJson(res, 404, { error: 'API route not found' });
+    }
+
+    return serveStatic(req, res);
+  });
+
+  server.on('close', () => {
+    if (schedulerTimer) {
+      clearInterval(schedulerTimer);
+      schedulerTimer = null;
+    }
+  });
+
+  return server;
+}
+
+// Start server when run directly
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  const port = Number(process.env.PORT || 3001);
+  const server = createAppServer();
+  server.listen(port, () => {
+    console.log(`FinPulse server running at http://localhost:${port}`);
+  });
+}

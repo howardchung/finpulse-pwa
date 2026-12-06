@@ -1,0 +1,397 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __syncFilename = fileURLToPath(import.meta.url);
+const __syncDirname = path.dirname(__syncFilename);
+const DEFAULT_RULES_FILE = path.resolve(
+  __syncDirname,
+  '..',
+  'src',
+  'data',
+  'default-category-rules.json'
+);
+
+function loadDefaultKeywordRules(): Array<[string, string]> {
+  try {
+    const raw = fs.readFileSync(DEFAULT_RULES_FILE, 'utf-8');
+    const parsed = JSON.parse(raw) as Array<{ pattern: string; categoryId: string }>;
+    return parsed.map((r) => [r.pattern.toLowerCase(), r.categoryId]);
+  } catch {
+    return [];
+  }
+}
+
+export interface SimpleFinPayload {
+  accounts: Array<{
+    id: string;
+    name?: string;
+    currency?: string;
+    balance?: string;
+    'available-balance'?: string;
+    'balance-date'?: number;
+    org?: { name?: string; domain?: string };
+    transactions?: Array<{
+      id: string;
+      posted?: number;
+      transacted_at?: number;
+      amount?: string;
+      description?: string;
+      payee?: string;
+      memo?: string;
+      pending?: boolean;
+    }>;
+  }>;
+  errors?: string[];
+  errlist?: Array<{ code?: string; msg?: string }>;
+}
+
+export interface PersistedAccount {
+  id: string;
+  name: string;
+  institution: string;
+  currency: string;
+  balance: number;
+  availableBalance?: number;
+  balanceDate: number;
+  type: string;
+  isManual?: boolean;
+  propertyMeta?: Record<string, unknown>;
+}
+
+export interface PersistedTransaction {
+  id: string;
+  accountId: string;
+  accountName: string;
+  date: string;
+  timestamp: number;
+  amount: number;
+  description: string;
+  payee: string;
+  merchant: string;
+  memo?: string;
+  pending: boolean;
+  categoryId: string;
+  manualCategory?: boolean;
+}
+
+export interface PersistedRule {
+  id: string;
+  pattern: string;
+  categoryId: string;
+  matchField: 'any' | 'merchant' | 'description';
+}
+
+export interface PersistedSnapshot {
+  date: string;
+  assets: number;
+  liabilities: number;
+  netWorth: number;
+  source: 'sync' | 'manual' | 'reconstructed';
+}
+
+export interface PersistedAppState {
+  version: number;
+  accessUrl: string;
+  demoMode: boolean;
+  backgroundSyncEnabled?: boolean;
+  lastSyncedAt: number | null;
+  syncErrors: string[];
+  accounts: PersistedAccount[];
+  transactions: PersistedTransaction[];
+  categories: Array<Record<string, unknown>>;
+  rules: PersistedRule[];
+  snapshots: PersistedSnapshot[];
+  taxConfig: Record<string, unknown>;
+}
+
+export interface BackgroundSyncResult {
+  skipped?: boolean;
+  reason?: string;
+  accountsCount?: number;
+  transactionsCount?: number;
+  syncedAt?: number;
+  error?: string;
+}
+
+export interface BackgroundSyncStatus {
+  enabled: boolean;
+  intervalHours: number;
+  inProgress: boolean;
+  lastRunAt: number | null;
+  lastStatus: 'idle' | 'ok' | 'skipped' | 'error';
+  lastError: string | null;
+  nextRunAt: number | null;
+}
+
+const CANONICAL_MERCHANTS: Array<[RegExp, string]> = [
+  [/amzn\s*mktp|amazon\.com|amazon\s+prime/i, 'Amazon'],
+  [/amazon\s+web\s+services|aws\s+cloud/i, 'Amazon Web Services'],
+  [/trader\s+joe/i, "Trader Joe's"],
+  [/whole\s+foods/i, 'Whole Foods Market'],
+  [/starbucks/i, 'Starbucks'],
+  [/chipotle/i, 'Chipotle'],
+  [/uber\s+eats/i, 'Uber Eats'],
+  [/\buber\b/i, 'Uber'],
+  [/\blyft\b/i, 'Lyft'],
+  [/netflix/i, 'Netflix'],
+  [/spotify/i, 'Spotify'],
+  [/apple\.com\/bill/i, 'Apple Services'],
+  [/costco/i, 'Costco'],
+  [/target/i, 'Target'],
+  [/shell\s+oil|\bshell\b/i, 'Shell'],
+  [/chevron/i, 'Chevron'],
+  [/pg&e/i, 'PG&E'],
+  [/comcast|xfinity/i, 'Xfinity / Comcast'],
+  [/delta\s+air/i, 'Delta Air Lines'],
+  [/airbnb/i, 'Airbnb'],
+];
+
+const DEFAULT_KEYWORD_RULES: Array<[string, string]> = loadDefaultKeywordRules();
+
+function normalizeMerchantServer(description: string, payee?: string): string {
+  const raw = (payee && payee.trim().length > 1 ? payee : description || '').trim();
+  if (!raw) return 'Unknown Merchant';
+  for (const [regex, canonical] of CANONICAL_MERCHANTS) {
+    if (regex.test(raw)) return canonical;
+  }
+  let cleaned = raw
+    .replace(/^(pos\s+debit|ach\s+debit|ach\s+credit|debit\s+card\s+purchase|checkcard)\s+/i, '')
+    .replace(/^(sq\s*\*|tst\s*\*|sp\s+|pp\s*\*|dd\s*\*)/i, '')
+    .replace(/#\s*\d+/g, '')
+    .replace(/\*[A-Z0-9]{4,}/gi, '')
+    .replace(/\b\d{4,}\b/g, '')
+    .replace(/\s+(CA|NY|TX|WA|IL|MA|FL|CO|OR|GA|NC|VA|PA|OH|US)\s*$/i, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  if (!cleaned) return raw.slice(0, 32);
+  if (cleaned === cleaned.toUpperCase() && cleaned.length > 3) {
+    cleaned = cleaned.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+  return cleaned.slice(0, 40);
+}
+
+function matchCategoryServer(
+  tx: { description: string; payee: string; merchant: string; amount: number },
+  userRules: PersistedRule[]
+): string {
+  const norm = (s: string) => s.toLowerCase().replace(/[\u2018\u2019]/g, "'");
+  const desc = norm(tx.description);
+  const payee = norm(tx.payee);
+  const merchant = norm(tx.merchant);
+  const combined = `${desc} ${payee} ${merchant}`;
+
+  for (const rule of userRules) {
+    const pat = rule.pattern.trim().toLowerCase();
+    if (!pat) continue;
+    if (rule.matchField === 'merchant' && merchant.includes(pat)) return rule.categoryId;
+    if (rule.matchField === 'description' && desc.includes(pat)) return rule.categoryId;
+    if (rule.matchField === 'any' && combined.includes(pat)) return rule.categoryId;
+  }
+
+  if (desc.trim() === 'payment' || merchant.trim() === 'payment') {
+    return 'transfer';
+  }
+
+  for (const [kw, catId] of DEFAULT_KEYWORD_RULES) {
+    if (combined.includes(kw)) return catId;
+  }
+
+  return tx.amount > 0 ? 'other_income' : 'uncategorized';
+}
+
+function inferAccountTypeServer(name: string, orgName: string, balance: number): string {
+  const text = `${name} ${orgName}`.toLowerCase();
+  if (/(credit|visa|mastercard|amex|sapphire|discover|freedom|card)/i.test(text)) return 'credit';
+  if (/(loan|mortgage|auto|student|heloc|debt)/i.test(text)) return 'loan';
+  if (/(401k|ira|brokerage|invest|vanguard|fidelity|schwab|roth|wealth|equity)/i.test(text)) {
+    return 'investment';
+  }
+  if (/(saving|hysa|money market|reserve|cd\b)/i.test(text)) return 'savings';
+  if (/(checking|everyday|spend|cash)/i.test(text)) return 'checking';
+  return balance < 0 ? 'credit' : 'checking';
+}
+
+function unixToIsoDate(ts: number): string {
+  const d = new Date(ts * 1000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+export function mergeSimpleFinPayloadOnServer(
+  prev: PersistedAppState,
+  payload: SimpleFinPayload,
+  syncedAt: number
+): PersistedAppState {
+  const existingAccMap = new Map(prev.accounts.map((a) => [a.id, a]));
+  const existingTxMap = new Map(prev.transactions.map((t) => [t.id, t]));
+
+  const syncedAccounts: PersistedAccount[] = payload.accounts.map((sfAcc) => {
+    const existing = existingAccMap.get(sfAcc.id);
+    const balance = Number(sfAcc.balance || 0);
+    const avail =
+      sfAcc['available-balance'] !== undefined ? Number(sfAcc['available-balance']) : undefined;
+    const orgName = sfAcc.org?.name || sfAcc.org?.domain || 'SimpleFIN Institution';
+
+    return {
+      id: sfAcc.id,
+      name: sfAcc.name || 'Unnamed Account',
+      institution: orgName,
+      currency: sfAcc.currency || 'USD',
+      balance: Number.isFinite(balance) ? balance : 0,
+      availableBalance: avail !== undefined && Number.isFinite(avail) ? avail : undefined,
+      balanceDate: sfAcc['balance-date'] || Math.floor(syncedAt / 1000),
+      type: existing?.type || inferAccountTypeServer(sfAcc.name || '', orgName, balance),
+      isManual: false,
+    };
+  });
+
+  const manualAccounts = prev.accounts.filter((a) => a.isManual);
+  const allAccounts = [...syncedAccounts, ...manualAccounts];
+
+  const txMap = new Map<string, PersistedTransaction>();
+  if (!prev.demoMode) {
+    for (const tx of prev.transactions) {
+      txMap.set(tx.id, tx);
+    }
+  }
+
+  for (const sfAcc of payload.accounts) {
+    for (const sfTx of sfAcc.transactions || []) {
+      const id = `${sfAcc.id}:${sfTx.id}`;
+      const existing = existingTxMap.get(id);
+      const amount = Number(sfTx.amount || 0);
+      const ts = sfTx.transacted_at || sfTx.posted || Math.floor(syncedAt / 1000);
+      const description = sfTx.description || sfTx.payee || 'Transaction';
+      const payee = sfTx.payee || '';
+      const merchant = normalizeMerchantServer(description, payee);
+
+      const categoryId = existing?.manualCategory
+        ? existing.categoryId
+        : matchCategoryServer({ description, payee, merchant, amount }, prev.rules || []);
+
+      txMap.set(id, {
+        id,
+        accountId: sfAcc.id,
+        accountName: sfAcc.name || 'Account',
+        date: unixToIsoDate(ts),
+        timestamp: ts,
+        amount: Number.isFinite(amount) ? amount : 0,
+        description,
+        payee,
+        merchant,
+        memo: sfTx.memo,
+        pending: Boolean(sfTx.pending),
+        categoryId,
+        manualCategory: existing?.manualCategory,
+      });
+    }
+  }
+
+  const allTransactions = Array.from(txMap.values()).sort((a, b) => b.timestamp - a.timestamp);
+
+  // Record today's Net Worth snapshot
+  let assets = 0;
+  let liabilities = 0;
+  for (const acc of allAccounts) {
+    const isLiab = acc.type === 'credit' || acc.type === 'loan' || acc.balance < 0;
+    if (isLiab) liabilities += Math.abs(acc.balance);
+    else assets += acc.balance;
+  }
+  assets = Math.round(assets * 100) / 100;
+  liabilities = Math.round(liabilities * 100) / 100;
+  const netWorth = Math.round((assets - liabilities) * 100) / 100;
+
+  const today = new Date(syncedAt);
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+
+  const snapshots = prev.demoMode ? [] : prev.snapshots.filter((s) => s.date !== todayStr);
+  snapshots.push({
+    date: todayStr,
+    assets,
+    liabilities,
+    netWorth,
+    source: 'sync',
+  });
+  snapshots.sort((a, b) => a.date.localeCompare(b.date));
+
+  const syncErrors: string[] = [
+    ...(payload.errors || []),
+    ...(payload.errlist || []).map((e) => e.msg || e.code || 'Sync error'),
+  ];
+
+  return {
+    ...prev,
+    demoMode: false,
+    lastSyncedAt: syncedAt,
+    syncErrors,
+    accounts: allAccounts,
+    transactions: allTransactions,
+    snapshots,
+  };
+}
+
+export async function runBackgroundSimpleFinSync({
+  dataFile,
+  buildRequest,
+  fetchImpl = fetch,
+  daysBack = 90,
+}: {
+  dataFile: string;
+  buildRequest: (
+    accessUrl: string,
+    opts: { startDate?: number; pending?: boolean }
+  ) => { url: string; headers: Record<string, string> };
+  fetchImpl?: typeof fetch;
+  daysBack?: number;
+}): Promise<BackgroundSyncResult> {
+  if (!fs.existsSync(dataFile)) {
+    return { skipped: true, reason: 'No persisted state file yet' };
+  }
+
+  const raw = fs.readFileSync(dataFile, 'utf-8');
+  const state = JSON.parse(raw) as PersistedAppState;
+
+  if (!state.accessUrl) {
+    return { skipped: true, reason: 'No SimpleFIN Access URL configured' };
+  }
+  if (state.backgroundSyncEnabled === false) {
+    return { skipped: true, reason: 'Background sync is paused' };
+  }
+
+  const startDate = Math.floor(Date.now() / 1000) - daysBack * 86400;
+  const { url, headers } = buildRequest(state.accessUrl, { startDate, pending: true });
+
+  const res = await fetchImpl(url, { method: 'GET', headers });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`SimpleFIN background sync failed (HTTP ${res.status}): ${text.slice(0, 160)}`);
+  }
+
+  const payload = (await res.json()) as SimpleFinPayload;
+  const syncedAt = Date.now();
+  const nextState = mergeSimpleFinPayloadOnServer(
+    state,
+    {
+      accounts: Array.isArray(payload.accounts) ? payload.accounts : [],
+      errors: Array.isArray(payload.errors) ? payload.errors : [],
+      errlist: Array.isArray(payload.errlist) ? payload.errlist : [],
+    },
+    syncedAt
+  );
+
+  // Atomic write with 0600 permissions
+  const dir = path.dirname(dataFile);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
+  const tmpFile = `${dataFile}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(nextState, null, 2), { encoding: 'utf-8', mode: 0o600 });
+  fs.renameSync(tmpFile, dataFile);
+
+  return {
+    accountsCount: nextState.accounts.length,
+    transactionsCount: nextState.transactions.length,
+    syncedAt,
+  };
+}

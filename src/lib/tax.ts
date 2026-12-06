@@ -1,0 +1,384 @@
+import type { Category, FilingStatus, TaxConfig, Transaction } from '../types';
+import rawTaxParams from '../data/federal-tax-params.json';
+
+interface RawTaxBracket {
+  rate: number;
+  min: number;
+  max: number | null;
+}
+
+interface TaxBracket {
+  rate: number;
+  min: number;
+  max: number; // Infinity for top bracket
+}
+
+interface RawYearTaxParams {
+  standardDeduction: Record<FilingStatus, number>;
+  brackets: Record<FilingStatus, RawTaxBracket[]>;
+  qualifiedDivBrackets: Record<FilingStatus, RawTaxBracket[]>;
+  ssWageBase: number;
+  saltCap: number;
+  additionalMedicareThreshold: Record<FilingStatus, number>;
+  niitThreshold: Record<FilingStatus, number>;
+}
+
+export interface YearTaxParams {
+  standardDeduction: Record<FilingStatus, number>;
+  brackets: Record<FilingStatus, TaxBracket[]>;
+  qualifiedDivBrackets: Record<FilingStatus, TaxBracket[]>;
+  ssWageBase: number;
+  saltCap: number;
+  additionalMedicareThreshold: Record<FilingStatus, number>;
+  niitThreshold: Record<FilingStatus, number>;
+}
+
+function hydrateBrackets(
+  raw: Record<FilingStatus, RawTaxBracket[]>
+): Record<FilingStatus, TaxBracket[]> {
+  const statuses: FilingStatus[] = ['single', 'mfj', 'mfs', 'hoh'];
+  const out = {} as Record<FilingStatus, TaxBracket[]>;
+  for (const status of statuses) {
+    out[status] = raw[status].map((b) => ({
+      rate: b.rate,
+      min: b.min,
+      max: b.max === null ? Infinity : b.max,
+    }));
+  }
+  return out;
+}
+
+/**
+ * Loaded from src/data/federal-tax-params.json for easy annual updates.
+ * Add a new year key (e.g. "2028") to that JSON file to support additional tax years.
+ */
+export const TAX_PARAMS: Record<number, YearTaxParams> = Object.fromEntries(
+  Object.entries(rawTaxParams as Record<string, RawYearTaxParams>).map(([year, p]) => [
+    Number(year),
+    {
+      ...p,
+      brackets: hydrateBrackets(p.brackets),
+      qualifiedDivBrackets: hydrateBrackets(p.qualifiedDivBrackets),
+    },
+  ])
+);
+
+export const AVAILABLE_TAX_YEARS: number[] = Object.keys(TAX_PARAMS)
+  .map(Number)
+  .sort((a, b) => b - a);
+
+export function getTaxParamsForYear(year: number): { year: number; params: YearTaxParams } {
+  if (TAX_PARAMS[year]) {
+    return { year, params: TAX_PARAMS[year] };
+  }
+  const fallbackYear = AVAILABLE_TAX_YEARS[0];
+  return { year: fallbackYear, params: TAX_PARAMS[fallbackYear] };
+}
+
+export interface YtdTaxMetrics {
+  w2Income: number;
+  freelanceIncome: number;
+  businessExpenses: number;
+  investmentIncome: number; // Ordinary interest & non-qualified dividends
+  qualifiedDividends: number; // Detected dividend distributions
+  otherIncome: number;
+  charityDonations: number;
+  taxesPaid: number;
+  monthsObserved: number;
+  annualizationFactor: number;
+}
+
+export interface BracketBreakdown {
+  rate: number;
+  label: string;
+  min: number;
+  max: number;
+  taxableInBracket: number;
+  taxInBracket: number;
+}
+
+export interface FederalTaxEstimate {
+  taxYear: number;
+  filingStatus: FilingStatus;
+  w2Income: number;
+  selfEmploymentGross: number;
+  businessExpenses: number;
+  selfEmploymentNet: number;
+  investmentIncome: number; // Ordinary interest & non-qualified dividends
+  qualifiedDividends: number;
+  grossIncome: number;
+  halfSeTaxDeduction: number;
+  aboveTheLineDeductions: number;
+  agi: number;
+  standardDeduction: number;
+  itemizedDeduction: number;
+  deductionApplied: number;
+  effectiveDeductionMode: 'standard' | 'itemized';
+  taxableIncome: number;
+  ordinaryTaxableIncome: number;
+  ordinaryIncomeTax: number;
+  qualifiedDividendTax: number;
+  niitTax: number;
+  selfEmploymentTax: number;
+  additionalMedicareTax: number;
+  totalTaxBeforeCredits: number;
+  credits: number;
+  totalEstimatedTax: number;
+  withholdingAndPaid: number;
+  balanceDue: number; // positive = owe, negative = refund
+  quarterlyEstimate: number;
+  effectiveRate: number; // 0..1
+  marginalRate: number; // 0..1
+  brackets: BracketBreakdown[];
+}
+
+export const DEFAULT_TAX_CONFIG: TaxConfig = {
+  taxYear: 2026,
+  filingStatus: 'single',
+  annualizeYtd: true,
+  useTrackedIncome: true,
+  manualW2Income: 115000,
+  manual1099Income: 18000,
+  manualBusinessExpenses: 2500,
+  manualInvestmentIncome: 1400,
+  manualQualifiedDividends: 2200,
+  preTax401k: 12000,
+  preTaxHsa: 3000,
+  preTaxHealth: 2400,
+  deductionMode: 'standard',
+  itemizedCharity: 0,
+  itemizedMortgageInterest: 0,
+  itemizedSalt: 8500,
+  taxCredits: 0,
+  withholdingAndPaid: 16500,
+};
+
+export function extractYtdTaxMetrics(
+  transactions: Transaction[],
+  categories: Category[],
+  taxYear: number
+): YtdTaxMetrics {
+  const catMap = new Map(categories.map((c) => [c.id, c]));
+  const yearPrefix = `${taxYear}-`;
+  const yearTxs = transactions.filter((t) => t.date.startsWith(yearPrefix));
+
+  let w2Income = 0;
+  let freelanceIncome = 0;
+  let businessExpenses = 0;
+  let investmentIncome = 0;
+  let qualifiedDividends = 0;
+  let otherIncome = 0;
+  let charityDonations = 0;
+  let taxesPaid = 0;
+
+  const months = new Set<string>();
+
+  for (const tx of yearTxs) {
+    months.add(tx.date.slice(0, 7));
+    const cat = catMap.get(tx.categoryId);
+    if (!cat || cat.kind === 'transfer') continue;
+
+    if (cat.taxTag === 'w2' && tx.amount > 0) {
+      w2Income += tx.amount;
+    } else if (cat.taxTag === '1099' && tx.amount > 0) {
+      freelanceIncome += tx.amount;
+    } else if (cat.taxTag === 'investment' && tx.amount > 0) {
+      const text = `${tx.description} ${tx.payee} ${tx.merchant}`.toLowerCase();
+      if (/\b(div|dividend|reinvest)\b/i.test(text)) {
+        qualifiedDividends += tx.amount;
+      } else {
+        investmentIncome += tx.amount;
+      }
+    } else if (cat.kind === 'income' && tx.amount > 0) {
+      otherIncome += tx.amount;
+    } else if (cat.taxTag === 'business_expense' && tx.amount < 0) {
+      businessExpenses += Math.abs(tx.amount);
+    } else if (cat.taxTag === 'charity' && tx.amount < 0) {
+      charityDonations += Math.abs(tx.amount);
+    } else if (cat.taxTag === 'tax_paid' && tx.amount < 0) {
+      taxesPaid += Math.abs(tx.amount);
+    }
+  }
+
+  const monthsObserved = Math.max(1, months.size);
+  const annualizationFactor = monthsObserved < 12 ? 12 / monthsObserved : 1;
+
+  return {
+    w2Income,
+    freelanceIncome,
+    businessExpenses,
+    investmentIncome,
+    qualifiedDividends,
+    otherIncome,
+    charityDonations,
+    taxesPaid,
+    monthsObserved,
+    annualizationFactor,
+  };
+}
+
+export function calculateFederalTax(
+  config: TaxConfig,
+  ytd: YtdTaxMetrics
+): FederalTaxEstimate {
+  const { year: resolvedYear, params } = getTaxParamsForYear(config.taxYear);
+  const factor = config.useTrackedIncome && config.annualizeYtd ? ytd.annualizationFactor : 1;
+
+  const w2Income = config.useTrackedIncome
+    ? Math.round((ytd.w2Income + ytd.otherIncome) * factor)
+    : Math.max(0, config.manualW2Income);
+
+  const selfEmploymentGross = config.useTrackedIncome
+    ? Math.round(ytd.freelanceIncome * factor)
+    : Math.max(0, config.manual1099Income);
+
+  const businessExpenses = config.useTrackedIncome
+    ? Math.round(ytd.businessExpenses * factor)
+    : Math.max(0, config.manualBusinessExpenses);
+
+  const selfEmploymentNet = Math.max(0, selfEmploymentGross - businessExpenses);
+
+  const investmentIncome = config.useTrackedIncome
+    ? Math.round(ytd.investmentIncome * factor)
+    : Math.max(0, config.manualInvestmentIncome);
+
+  const qualifiedDividends = config.useTrackedIncome
+    ? Math.round(ytd.qualifiedDividends * factor)
+    : Math.max(0, config.manualQualifiedDividends ?? 0);
+
+  // Self-Employment Tax (Schedule SE)
+  let selfEmploymentTax = 0;
+  if (selfEmploymentNet >= 400) {
+    const seTaxable = selfEmploymentNet * 0.9235;
+    const remainingSsRoom = Math.max(0, params.ssWageBase - w2Income);
+    const ssTaxable = Math.min(seTaxable, remainingSsRoom);
+    const ssTax = ssTaxable * 0.124;
+    const medicareTax = seTaxable * 0.029;
+    selfEmploymentTax = ssTax + medicareTax;
+  }
+
+  const halfSeTaxDeduction = selfEmploymentTax * 0.5;
+
+  // Additional Medicare Tax (0.9% over filing threshold on W-2 + SE)
+  const medThreshold = params.additionalMedicareThreshold[config.filingStatus];
+  const totalEarned = w2Income + selfEmploymentNet * 0.9235;
+  const additionalMedicareTax = Math.max(0, totalEarned - medThreshold) * 0.009;
+
+  const grossIncome = w2Income + selfEmploymentNet + investmentIncome + qualifiedDividends;
+  const aboveTheLineDeductions =
+    Math.max(0, config.preTax401k) +
+    Math.max(0, config.preTaxHsa) +
+    Math.max(0, config.preTaxHealth) +
+    halfSeTaxDeduction;
+
+  const agi = Math.max(0, grossIncome - aboveTheLineDeductions);
+
+  // Net Investment Income Tax (3.8% NIIT on lesser of net investment income or MAGI over threshold)
+  const niitThreshold = params.niitThreshold[config.filingStatus];
+  const totalNetInvestmentIncome = investmentIncome + qualifiedDividends;
+  const niitBase = Math.min(totalNetInvestmentIncome, Math.max(0, agi - niitThreshold));
+  const niitTax = niitBase * 0.038;
+
+  const standardDeduction = params.standardDeduction[config.filingStatus];
+  const charity =
+    config.itemizedCharity > 0
+      ? config.itemizedCharity
+      : Math.round(ytd.charityDonations * factor);
+  const cappedSalt = Math.min(Math.max(0, config.itemizedSalt), params.saltCap);
+  const itemizedDeduction =
+    Math.max(0, charity) +
+    Math.max(0, config.itemizedMortgageInterest) +
+    cappedSalt;
+
+  const effectiveDeductionMode =
+    config.deductionMode === 'itemized' ? 'itemized' : 'standard';
+  const deductionApplied =
+    effectiveDeductionMode === 'itemized' ? itemizedDeduction : standardDeduction;
+
+  const taxableIncome = Math.max(0, agi - deductionApplied);
+
+  // Stack qualified dividends on top of ordinary taxable income per IRS QDCG Worksheet
+  const qualifiedDivsTaxable = Math.min(qualifiedDividends, taxableIncome);
+  const ordinaryTaxableIncome = Math.max(0, taxableIncome - qualifiedDivsTaxable);
+
+  // Progressive ordinary income tax brackets
+  const schedule = params.brackets[config.filingStatus];
+  let ordinaryIncomeTax = 0;
+  let marginalRate = schedule[0].rate;
+  const brackets: BracketBreakdown[] = [];
+
+  for (const b of schedule) {
+    const taxableInBracket = Math.max(0, Math.min(ordinaryTaxableIncome, b.max) - b.min);
+    const taxInBracket = taxableInBracket * b.rate;
+    if (taxableInBracket > 0) {
+      marginalRate = b.rate;
+    }
+    ordinaryIncomeTax += taxInBracket;
+    brackets.push({
+      rate: b.rate,
+      label: `${Math.round(b.rate * 100)}%`,
+      min: b.min,
+      max: b.max,
+      taxableInBracket,
+      taxInBracket,
+    });
+  }
+
+  // Preferential 0% / 15% / 20% Qualified Dividend brackets stacked above ordinaryTaxableIncome
+  const qdSchedule = params.qualifiedDivBrackets[config.filingStatus];
+  let qualifiedDividendTax = 0;
+  if (qualifiedDivsTaxable > 0) {
+    const stackBottom = ordinaryTaxableIncome;
+    const stackTop = taxableIncome;
+    for (const qb of qdSchedule) {
+      const overlap = Math.max(0, Math.min(stackTop, qb.max) - Math.max(stackBottom, qb.min));
+      qualifiedDividendTax += overlap * qb.rate;
+    }
+  }
+
+  const totalTaxBeforeCredits =
+    ordinaryIncomeTax + qualifiedDividendTax + niitTax + selfEmploymentTax + additionalMedicareTax;
+  const credits = Math.max(0, config.taxCredits);
+  const totalEstimatedTax = Math.max(0, totalTaxBeforeCredits - credits);
+
+  const trackedTaxesPaid = config.useTrackedIncome ? Math.round(ytd.taxesPaid) : 0;
+  const withholdingAndPaid = Math.max(0, config.withholdingAndPaid) + trackedTaxesPaid;
+  const balanceDue = totalEstimatedTax - withholdingAndPaid;
+  const quarterlyEstimate = Math.max(0, balanceDue / 4);
+  const effectiveRate = grossIncome > 0 ? totalEstimatedTax / grossIncome : 0;
+
+  return {
+    taxYear: resolvedYear,
+    filingStatus: config.filingStatus,
+    w2Income,
+    selfEmploymentGross,
+    businessExpenses,
+    selfEmploymentNet,
+    investmentIncome,
+    qualifiedDividends,
+    grossIncome,
+    halfSeTaxDeduction,
+    aboveTheLineDeductions,
+    agi,
+    standardDeduction,
+    itemizedDeduction,
+    deductionApplied,
+    effectiveDeductionMode,
+    taxableIncome,
+    ordinaryTaxableIncome,
+    ordinaryIncomeTax,
+    qualifiedDividendTax,
+    niitTax,
+    selfEmploymentTax,
+    additionalMedicareTax,
+    totalTaxBeforeCredits,
+    credits,
+    totalEstimatedTax,
+    withholdingAndPaid,
+    balanceDue,
+    quarterlyEstimate,
+    effectiveRate,
+    marginalRate,
+    brackets,
+  };
+}

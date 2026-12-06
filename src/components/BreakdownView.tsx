@@ -1,0 +1,357 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { X } from 'lucide-react';
+import type { AppState, Transaction } from '../types';
+import {
+  aggregateByCategory,
+  aggregateByMerchant,
+  filterTransactionsByTimeframe,
+  type TimeframeKey,
+} from '../lib/analytics';
+import { formatCurrency, formatPercent, formatSignedCurrency } from '../lib/format';
+
+interface BreakdownViewProps {
+  state: AppState;
+  onCategorizeTransaction: (txId: string, categoryId: string) => void;
+}
+
+export const BreakdownView: React.FC<BreakdownViewProps> = ({
+  state,
+  onCategorizeTransaction,
+}) => {
+  const [groupBy, setGroupBy] = useState<'category' | 'merchant'>('category');
+  const [flowMode, setFlowMode] = useState<'expense' | 'income'>('expense');
+  const [timeframe, setTimeframe] = useState<TimeframeKey>('3m');
+  const [selectedDrilldown, setSelectedDrilldown] = useState<{
+    title: string;
+    transactions: Transaction[];
+  } | null>(null);
+
+  const filteredTxs = useMemo(
+    () => filterTransactionsByTimeframe(state.transactions, timeframe),
+    [state.transactions, timeframe]
+  );
+
+  const categoryRows = useMemo(
+    () => aggregateByCategory(filteredTxs, state.categories, flowMode),
+    [filteredTxs, state.categories, flowMode]
+  );
+
+  const merchantRows = useMemo(
+    () => aggregateByMerchant(filteredTxs, state.categories, flowMode),
+    [filteredTxs, state.categories, flowMode]
+  );
+
+  const grandTotal = useMemo(
+    () =>
+      (groupBy === 'category' ? categoryRows : merchantRows).reduce((s, r) => s + r.total, 0),
+    [groupBy, categoryRows, merchantRows]
+  );
+
+  const isSingleMonth = timeframe === 'this_month' || timeframe === 'last_month';
+
+  return (
+    <>
+      <div className="card">
+        <div className="card-header">
+          <div>
+            <h3 className="card-title">
+              {flowMode === 'expense' ? 'Spending' : 'Income'} Aggregation —{' '}
+              {groupBy === 'category' ? 'By Category' : 'By Merchant'}
+            </h3>
+            <p className="card-subtitle num">
+              Total: <strong>{formatCurrency(grandTotal)}</strong> across{' '}
+              {groupBy === 'category' ? `${categoryRows.length} categories` : `${merchantRows.length} merchants`}
+            </p>
+          </div>
+
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+            <div className="segmented">
+              <button
+                className={groupBy === 'category' ? 'active' : ''}
+                onClick={() => {
+                  setGroupBy('category');
+                  setSelectedDrilldown(null);
+                }}
+              >
+                By Category
+              </button>
+              <button
+                className={groupBy === 'merchant' ? 'active' : ''}
+                onClick={() => {
+                  setGroupBy('merchant');
+                  setSelectedDrilldown(null);
+                }}
+              >
+                By Merchant
+              </button>
+            </div>
+
+            <div className="segmented">
+              <button
+                className={flowMode === 'expense' ? 'active' : ''}
+                onClick={() => {
+                  setFlowMode('expense');
+                  setSelectedDrilldown(null);
+                }}
+              >
+                Expenses
+              </button>
+              <button
+                className={flowMode === 'income' ? 'active' : ''}
+                onClick={() => {
+                  setFlowMode('income');
+                  setSelectedDrilldown(null);
+                }}
+              >
+                Income
+              </button>
+            </div>
+
+            <select
+              className="select"
+              value={timeframe}
+              onChange={(e) => {
+                setTimeframe(e.target.value as TimeframeKey);
+                setSelectedDrilldown(null);
+              }}
+            >
+              <option value="this_month">This Month</option>
+              <option value="last_month">Last Month</option>
+              <option value="3m">Last 3 Months</option>
+              <option value="6m">Last 6 Months</option>
+              <option value="ytd">Year to Date</option>
+              <option value="12m">Last 12 Months</option>
+              <option value="all">All Time</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="grid-2" style={{ alignItems: 'center' }}>
+          {/* Visual Chart */}
+          <div style={{ width: '100%', height: 300 }}>
+            {groupBy === 'category' ? (
+              <ResponsiveContainer>
+                <PieChart>
+                  <Pie
+                    data={categoryRows.slice(0, 10)}
+                    dataKey="total"
+                    nameKey="name"
+                    cx="50%"
+                    cy="50%"
+                    innerRadius={68}
+                    outerRadius={112}
+                    paddingAngle={2}
+                  >
+                    {categoryRows.slice(0, 10).map((entry) => (
+                      <Cell key={entry.categoryId} fill={entry.color} />
+                    ))}
+                  </Pie>
+                  <Tooltip formatter={(val) => formatCurrency(Number(val))} />
+                </PieChart>
+              </ResponsiveContainer>
+            ) : (
+              <ResponsiveContainer>
+                <BarChart
+                  data={merchantRows.slice(0, 10)}
+                  layout="vertical"
+                  margin={{ left: 10, right: 20 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" horizontal={false} />
+                  <XAxis
+                    type="number"
+                    tickFormatter={(v) => `$${v >= 1000 ? `${(v / 1000).toFixed(1)}k` : v}`}
+                    tick={{ fontSize: 11, fill: '#64748b' }}
+                  />
+                  <YAxis
+                    type="category"
+                    dataKey="merchant"
+                    width={120}
+                    tick={{ fontSize: 11, fill: '#334155' }}
+                  />
+                  <Tooltip formatter={(val) => formatCurrency(Number(val))} />
+                  <Bar dataKey="total" name="Total" radius={[0, 4, 4, 0]}>
+                    {merchantRows.slice(0, 10).map((entry) => (
+                      <Cell key={entry.merchant} fill={entry.primaryCategoryColor} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+
+          {/* Ranked Table */}
+          <div className="table-wrap" style={{ maxHeight: 340, overflowY: 'auto' }}>
+            <table>
+              <thead>
+                <tr>
+                  <th>{groupBy === 'category' ? 'Category' : 'Merchant'}</th>
+                  <th className="text-right">Txns</th>
+                  <th className="text-right">Avg</th>
+                  <th className="text-right">Share</th>
+                  <th className="text-right">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {groupBy === 'category'
+                  ? categoryRows.map((row) => {
+                      const budgetPct =
+                        isSingleMonth && row.monthlyBudget && row.monthlyBudget > 0
+                          ? (row.total / row.monthlyBudget) * 100
+                          : null;
+                      return (
+                        <tr
+                          key={row.categoryId}
+                          className="clickable"
+                          onClick={() =>
+                            setSelectedDrilldown({
+                              title: row.name,
+                              transactions: row.transactions,
+                            })
+                          }
+                        >
+                          <td>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
+                              <span className="cat-dot" style={{ background: row.color }} />
+                              {row.name}
+                            </div>
+                            {budgetPct !== null && (
+                              <div style={{ marginTop: 4, maxWidth: 140 }}>
+                                <div className="progress-track">
+                                  <div
+                                    className="progress-fill"
+                                    style={{
+                                      width: `${Math.min(100, budgetPct)}%`,
+                                      background: budgetPct > 100 ? '#ef4444' : row.color,
+                                    }}
+                                  />
+                                </div>
+                                <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+                                  {Math.round(budgetPct)}% of {formatCurrency(row.monthlyBudget!, true)} budget
+                                </span>
+                              </div>
+                            )}
+                          </td>
+                          <td className="text-right num text-muted">{row.count}</td>
+                          <td className="text-right num text-muted">{formatCurrency(row.average)}</td>
+                          <td className="text-right num">{formatPercent(row.percentOfTotal)}</td>
+                          <td className="text-right num" style={{ fontWeight: 700 }}>
+                            {formatCurrency(row.total)}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  : merchantRows.map((row) => (
+                      <tr
+                        key={row.merchant}
+                        className="clickable"
+                        onClick={() =>
+                          setSelectedDrilldown({
+                            title: row.merchant,
+                            transactions: row.transactions,
+                          })
+                        }
+                      >
+                        <td>
+                          <div style={{ fontWeight: 600 }}>{row.merchant}</div>
+                          <div style={{ fontSize: 11, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 5 }}>
+                            <span
+                              className="cat-dot"
+                              style={{ background: row.primaryCategoryColor, width: 7, height: 7 }}
+                            />
+                            {row.primaryCategoryName}
+                          </div>
+                        </td>
+                        <td className="text-right num text-muted">{row.count}</td>
+                        <td className="text-right num text-muted">{formatCurrency(row.average)}</td>
+                        <td className="text-right num">{formatPercent(row.percentOfTotal)}</td>
+                        <td className="text-right num" style={{ fontWeight: 700 }}>
+                          {formatCurrency(row.total)}
+                        </td>
+                      </tr>
+                    ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      {/* Drilldown panel */}
+      {selectedDrilldown && (
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h3 className="card-title">Transactions for {selectedDrilldown.title}</h3>
+              <p className="card-subtitle">
+                {selectedDrilldown.transactions.length} matching transactions — click any category to recategorize
+              </p>
+            </div>
+            <button
+              className="btn btn-sm btn-ghost"
+              onClick={() => setSelectedDrilldown(null)}
+            >
+              <X size={15} /> Close
+            </button>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Merchant</th>
+                  <th>Account</th>
+                  <th>Category</th>
+                  <th className="text-right">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {selectedDrilldown.transactions.map((tx) => (
+                  <tr key={tx.id}>
+                    <td className="num text-muted">{tx.date}</td>
+                    <td>
+                      <div style={{ fontWeight: 600 }}>{tx.merchant}</div>
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{tx.description}</div>
+                    </td>
+                    <td className="text-muted" style={{ fontSize: 12 }}>
+                      {tx.accountName}
+                    </td>
+                    <td>
+                      <select
+                        className="cat-select"
+                        value={tx.categoryId}
+                        onChange={(e) => onCategorizeTransaction(tx.id, e.target.value)}
+                      >
+                        {state.categories.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td
+                      className={`text-right num ${tx.amount >= 0 ? 'text-emerald' : ''}`}
+                      style={{ fontWeight: 600 }}
+                    >
+                      {formatSignedCurrency(tx.amount)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};

@@ -1,0 +1,165 @@
+export interface SimpleFinOrg {
+  domain?: string;
+  'sfin-url'?: string;
+  name?: string;
+  url?: string;
+  id?: string;
+}
+
+export interface SimpleFinTransaction {
+  id: string;
+  posted: number;
+  amount: string;
+  description: string;
+  payee?: string;
+  memo?: string;
+  transacted_at?: number;
+  pending?: boolean;
+}
+
+export interface SimpleFinAccount {
+  id: string;
+  name: string;
+  currency: string;
+  balance: string;
+  'available-balance'?: string;
+  'balance-date'?: number;
+  org?: SimpleFinOrg;
+  conn_id?: string;
+  transactions?: SimpleFinTransaction[];
+}
+
+export interface SimpleFinSyncResponse {
+  accounts: SimpleFinAccount[];
+  errors: string[];
+  errlist?: Array<{ code?: string; msg?: string }>;
+  connections?: Array<{ conn_id?: string; name?: string; org_id?: string }>;
+  syncedAt: number;
+}
+
+export type AccountType =
+  | 'checking'
+  | 'savings'
+  | 'credit'
+  | 'investment'
+  | 'real_estate'
+  | 'loan'
+  | 'other';
+
+export interface PropertyMeta {
+  address: string;
+  city?: string;
+  zip?: string;
+  pin?: string;
+  landValue?: number;
+  improvementValue?: number;
+  propertyUse?: string;
+  lotSqFt?: number;
+  source: 'king_county' | 'manual';
+  lastAssessedAt?: number;
+}
+
+export interface Account {
+  id: string;
+  name: string;
+  institution: string;
+  currency: string;
+  balance: number;
+  availableBalance?: number;
+  balanceDate: number;
+  type: AccountType;
+  isManual?: boolean;
+  propertyMeta?: PropertyMeta;
+}
+
+export type CategoryKind = 'income' | 'expense' | 'transfer';
+
+export type TaxTag =
+  | 'w2'
+  | '1099'
+  | 'investment'
+  | 'charity'
+  | 'mortgage_interest'
+  | 'state_local_tax'
+  | 'retirement'
+  | 'hsa'
+  | 'tax_paid'
+  | 'business_expense';
+
+export interface Category {
+  id: string;
+  name: string;
+  kind: CategoryKind;
+  color: string;
+  monthlyBudget?: number;
+  taxTag?: TaxTag;
+}
+
+export interface CategoryRule {
+  id: string;
+  pattern: string;
+  categoryId: string;
+  matchField: 'any' | 'merchant' | 'description';
+}
+
+export interface Transaction {
+  id: string;
+  accountId: string;
+  accountName: string;
+  date: string; // YYYY-MM-DD
+  timestamp: number; // unix seconds
+  amount: number; // positive = inflow, negative = outflow
+  description: string;
+  payee: string;
+  merchant: string;
+  memo?: string;
+  pending: boolean;
+  categoryId: string;
+  manualCategory?: boolean;
+}
+
+export interface NetWorthSnapshot {
+  date: string; // YYYY-MM-DD
+  assets: number;
+  liabilities: number;
+  netWorth: number;
+  source: 'sync' | 'manual' | 'reconstructed';
+}
+
+export type FilingStatus = 'single' | 'mfj' | 'mfs' | 'hoh';
+
+export interface TaxConfig {
+  taxYear: number;
+  filingStatus: FilingStatus;
+  annualizeYtd: boolean;
+  useTrackedIncome: boolean;
+  manualW2Income: number;
+  manual1099Income: number;
+  manualBusinessExpenses: number;
+  manualInvestmentIncome: number; // Ordinary interest & non-qualified dividends
+  manualQualifiedDividends?: number; // Qualified dividends & LTCG (0%/15%/20%)
+  preTax401k: number;
+  preTaxHsa: number;
+  preTaxHealth: number;
+  deductionMode: 'standard' | 'itemized';
+  itemizedCharity: number;
+  itemizedMortgageInterest: number;
+  itemizedSalt: number;
+  taxCredits: number;
+  withholdingAndPaid: number;
+}
+
+export interface AppState {
+  version: number;
+  accessUrl: string;
+  demoMode: boolean;
+  backgroundSyncEnabled?: boolean;
+  lastSyncedAt: number | null;
+  syncErrors: string[];
+  accounts: Account[];
+  transactions: Transaction[];
+  categories: Category[];
+  rules: CategoryRule[];
+  snapshots: NetWorthSnapshot[];
+  taxConfig: TaxConfig;
+}
