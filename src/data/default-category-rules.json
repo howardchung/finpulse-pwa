@@ -240,7 +240,7 @@
   { "pattern": "github", "categoryId": "subscriptions" },
   { "pattern": "google cloud", "categoryId": "business_exp" },
   { "pattern": "backblaze", "categoryId": "business_exp" },
-  { "pattern": "scaleway", "categoryId": "subscriptions" },
+  { "pattern": "scaleway", "categoryId": "business_exp" },
   { "pattern": "hetzner", "categoryId": "business_exp" },
   { "pattern": "cloudflare", "categoryId": "subscriptions" },
   { "pattern": "digitalocean", "categoryId": "subscriptions" },
