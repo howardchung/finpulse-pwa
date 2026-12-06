@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
-import { Plus, RefreshCw, Trash2 } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { ChevronDown, ChevronRight, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import type { AppState, Category, CategoryKind, CategoryRule } from '../types';
+import { DEFAULT_RULES } from '../lib/categories';
 
 interface CategoriesViewProps {
   state: AppState;
@@ -42,8 +43,19 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
   const [rulePattern, setRulePattern] = useState('');
   const [ruleCatId, setRuleCatId] = useState(state.categories[0]?.id || 'groceries');
   const [rerunMsg, setRerunMsg] = useState<string | null>(null);
+  const [showDefaultRules, setShowDefaultRules] = useState(false);
+  const [defaultRuleSearch, setDefaultRuleSearch] = useState('');
 
   const catMap = new Map(state.categories.map((c) => [c.id, c]));
+
+  const filteredDefaultRules = useMemo(() => {
+    const q = defaultRuleSearch.trim().toLowerCase();
+    if (!q) return DEFAULT_RULES;
+    return DEFAULT_RULES.filter((r) => {
+      const catName = (catMap.get(r.categoryId)?.name || r.categoryId).toLowerCase();
+      return r.pattern.toLowerCase().includes(q) || catName.includes(q);
+    });
+  }, [defaultRuleSearch, state.categories]);
 
   const handleAddCat = (e: React.FormEvent) => {
     e.preventDefault();
@@ -297,6 +309,95 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
               )}
             </tbody>
           </table>
+        </div>
+
+        {/* Expandable Built-in Default Rules */}
+        <div
+          style={{
+            marginTop: 18,
+            paddingTop: 14,
+            borderTop: '1px solid var(--border)',
+          }}
+        >
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            style={{ padding: '4px 0', fontWeight: 600, fontSize: 13 }}
+            onClick={() => setShowDefaultRules((v) => !v)}
+          >
+            {showDefaultRules ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+            Built-in Default Rules ({DEFAULT_RULES.length})
+            <span className="text-muted" style={{ fontWeight: 400, fontSize: 12 }}>
+              — evaluated after your custom rules
+            </span>
+          </button>
+
+          {showDefaultRules && (
+            <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ position: 'relative' }}>
+                <Search
+                  size={13}
+                  style={{
+                    position: 'absolute',
+                    left: 10,
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    color: '#94a3b8',
+                  }}
+                />
+                <input
+                  className="input"
+                  style={{ width: '100%', paddingLeft: 30 }}
+                  placeholder="Filter built-in rules by keyword or category..."
+                  value={defaultRuleSearch}
+                  onChange={(e) => setDefaultRuleSearch(e.target.value)}
+                />
+              </div>
+              <div className="table-wrap" style={{ maxHeight: 320, overflowY: 'auto' }}>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Keyword</th>
+                      <th>Default Category</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredDefaultRules.map((rule) => {
+                      const cat = catMap.get(rule.categoryId);
+                      return (
+                        <tr key={rule.id}>
+                          <td style={{ fontFamily: 'monospace', fontSize: 12 }}>{rule.pattern}</td>
+                          <td>
+                            <span className="badge">
+                              <span
+                                className="cat-dot"
+                                style={{ background: cat?.color || '#94a3b8' }}
+                              />
+                              {cat?.name || rule.categoryId}
+                            </span>
+                          </td>
+                          <td className="text-right">
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              style={{ fontSize: 11 }}
+                              onClick={() => {
+                                setRulePattern(rule.pattern);
+                                setRuleCatId(rule.categoryId);
+                              }}
+                            >
+                              Override
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>
