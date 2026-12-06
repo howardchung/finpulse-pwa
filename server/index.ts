@@ -9,6 +9,7 @@ import {
   type PersistedAppState,
 } from './sync.js';
 import { createGitHubStoreFromEnv, type GitHubStore } from './githubStore.js';
+import { mergeConflictingStates, type RevisionedAppState } from './merge.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -363,11 +364,16 @@ export function createAppServer({
         console.log(
           `[SimpleFIN] Background daily sync completed (${result.accountsCount} accounts, ${result.transactionsCount} transactions)`
         );
-        if (githubStore) {
-          const freshState = readPersistedState(dataFile);
-          if (freshState) {
+        const freshState = readPersistedState(dataFile) as RevisionedAppState | null;
+        if (freshState) {
+          freshState.revision = (typeof freshState.revision === 'number' ? freshState.revision : 0) + 1;
+          writePersistedState(dataFile, freshState);
+          if (githubStore) {
             const dateStamp = new Date().toISOString().slice(0, 10);
-            await githubStore.push(freshState, `Daily SimpleFIN sync (${dateStamp})`);
+            await githubStore.push(
+              freshState as unknown as Record<string, unknown>,
+              `Daily SimpleFIN sync (${dateStamp})`
+            );
           }
         }
       }
@@ -449,9 +455,11 @@ export function createAppServer({
           return sendJson(res, 200, { exists: false, state: null });
         }
         const stat = fs.statSync(dataFile);
+        const revision = typeof state.revision === 'number' ? state.revision : 1;
         return sendJson(res, 200, {
           exists: true,
           state,
+          revision,
           updatedAt: stat.mtimeMs,
           remoteStore: githubStore ? githubStore.repo : null,
         });
@@ -462,27 +470,65 @@ export function createAppServer({
       }
     }
 
-    // Persist app state atomically to disk (0600 permissions) + debounced GitHub commit
+    // Persist app state atomically to disk (0600 permissions) + smart conflict merge + debounced GitHub commit
     if (req.method === 'PUT' && pathname === '/api/state') {
       try {
+        if (startupHydration) {
+          await startupHydration;
+        }
         const body = await readJsonBody(req, 1024 * 1024 * 10); // up to 10 MB
-        const state = (body.state ?? body) as Record<string, unknown>;
+        const incoming = (body.state ?? body) as unknown as RevisionedAppState;
+        const baseRevision =
+          typeof body.baseRevision === 'number' ? body.baseRevision : undefined;
+
         if (
-          !state ||
-          !Array.isArray(state.accounts) ||
-          !Array.isArray(state.transactions) ||
-          !Array.isArray(state.categories)
+          !incoming ||
+          !Array.isArray(incoming.accounts) ||
+          !Array.isArray(incoming.transactions) ||
+          !Array.isArray(incoming.categories)
         ) {
           return sendJson(res, 400, {
             error:
               'Invalid state payload: accounts, transactions, and categories arrays are required',
           });
         }
-        writePersistedState(dataFile, state);
-        if (githubStore) {
-          githubStore.schedulePush(state, 'Update FinPulse state from UI');
+
+        const existing = readPersistedState(dataFile) as RevisionedAppState | null;
+        const existingRevision =
+          existing && typeof existing.revision === 'number'
+            ? existing.revision
+            : existing
+            ? 1
+            : 0;
+
+        let finalState: RevisionedAppState = incoming;
+        let merged = false;
+
+        if (existing && baseRevision !== undefined && baseRevision < existingRevision) {
+          finalState = mergeConflictingStates(existing, incoming);
+          merged = true;
+          console.log(
+            `[State] Smart-merged stale client write (baseRevision=${baseRevision} < serverRevision=${existingRevision})`
+          );
         }
-        return sendJson(res, 200, { ok: true, updatedAt: Date.now() });
+
+        const nextRevision = existingRevision + 1;
+        finalState = { ...finalState, revision: nextRevision };
+
+        writePersistedState(dataFile, finalState);
+        if (githubStore) {
+          githubStore.schedulePush(
+            finalState as unknown as Record<string, unknown>,
+            merged ? 'Merge FinPulse state from UI' : 'Update FinPulse state from UI'
+          );
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          merged,
+          revision: nextRevision,
+          updatedAt: Date.now(),
+          ...(merged ? { state: finalState } : {}),
+        });
       } catch (err) {
         return sendJson(res, 400, {
           error: err instanceof Error ? err.message : 'Failed to save state',

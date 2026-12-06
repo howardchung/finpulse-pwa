@@ -76,6 +76,7 @@ export const App: React.FC = () => {
   const [serverSyncStatus, setServerSyncStatus] = useState<'loading' | 'saved' | 'saving' | 'offline'>('loading');
   const hydratedFromServerRef = useRef(false);
   const skipNextServerSaveRef = useRef(false);
+  const serverRevisionRef = useRef<number | undefined>(undefined);
 
   // Hydrate from server on startup (server is source of truth; migrate local state if server is empty)
   useEffect(() => {
@@ -86,13 +87,15 @@ export const App: React.FC = () => {
         if (cancelled) return;
         hydratedFromServerRef.current = true;
         if (res.exists && res.state) {
+          serverRevisionRef.current = res.revision;
           skipNextServerSaveRef.current = true;
           setState(res.state);
           saveAppState(res.state);
           setServerSyncStatus('saved');
         } else {
           // Seed server with current local state
-          await saveServerState(state);
+          const saved = await saveServerState(state);
+          serverRevisionRef.current = saved.revision;
           if (!cancelled) setServerSyncStatus('saved');
         }
       } catch {
@@ -108,7 +111,33 @@ export const App: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Persist state to localStorage (offline cache) + debounced sync to local server
+  // Auto-refresh from server when returning to an already-open tab
+  useEffect(() => {
+    const onVisible = async () => {
+      if (document.visibilityState !== 'visible' || !navigator.onLine) return;
+      try {
+        const res = await fetchServerState();
+        if (
+          res.exists &&
+          res.state &&
+          typeof res.revision === 'number' &&
+          (serverRevisionRef.current === undefined || res.revision > serverRevisionRef.current)
+        ) {
+          serverRevisionRef.current = res.revision;
+          skipNextServerSaveRef.current = true;
+          setState(res.state);
+          saveAppState(res.state);
+          setServerSyncStatus('saved');
+        }
+      } catch {
+        // Ignore offline/network errors on tab focus
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, []);
+
+  // Persist state to localStorage (offline cache) + debounced sync to local server (with smart merge on conflict)
   useEffect(() => {
     saveAppState(state);
 
@@ -125,7 +154,13 @@ export const App: React.FC = () => {
     setServerSyncStatus('saving');
     const timer = window.setTimeout(async () => {
       try {
-        await saveServerState(state);
+        const res = await saveServerState(state, serverRevisionRef.current);
+        serverRevisionRef.current = res.revision;
+        if (res.merged && res.state) {
+          skipNextServerSaveRef.current = true;
+          setState(res.state);
+          saveAppState(res.state);
+        }
         setServerSyncStatus('saved');
       } catch {
         setServerSyncStatus('offline');

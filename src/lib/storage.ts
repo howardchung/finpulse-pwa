@@ -28,7 +28,11 @@ export function saveAppState(state: AppState): void {
   }
 }
 
-export async function fetchServerState(): Promise<{ exists: boolean; state: AppState | null }> {
+export async function fetchServerState(): Promise<{
+  exists: boolean;
+  state: AppState | null;
+  revision?: number;
+}> {
   const res = await fetch('/api/state', {
     method: 'GET',
     headers: { Accept: 'application/json' },
@@ -36,18 +40,31 @@ export async function fetchServerState(): Promise<{ exists: boolean; state: AppS
   if (!res.ok) {
     throw new Error(`Failed to load server state (HTTP ${res.status})`);
   }
-  return (await res.json()) as { exists: boolean; state: AppState | null };
+  return (await res.json()) as {
+    exists: boolean;
+    state: AppState | null;
+    revision?: number;
+  };
 }
 
-export async function saveServerState(state: AppState): Promise<void> {
+export async function saveServerState(
+  state: AppState,
+  baseRevision?: number
+): Promise<{ ok: boolean; merged: boolean; revision: number; state?: AppState }> {
   const res = await fetch('/api/state', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ state }),
+    body: JSON.stringify({ state, baseRevision }),
   });
   if (!res.ok) {
     throw new Error(`Failed to save server state (HTTP ${res.status})`);
   }
+  return (await res.json()) as {
+    ok: boolean;
+    merged: boolean;
+    revision: number;
+    state?: AppState;
+  };
 }
 
 function downloadFile(content: string, filename: string, mimeType: string): void {

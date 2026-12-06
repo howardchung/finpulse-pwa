@@ -393,4 +393,86 @@ describe('Server state persistence API', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('smart-merges stale client writes with newer server background syncs', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'finpulse-merge-'));
+    const dataFile = path.join(tmpDir, 'state.json');
+    const srv = createAppServer({ dataFile, enableBackgroundSync: false });
+
+    await new Promise<void>((resolve) => srv.listen(0, resolve));
+    const addr = srv.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    const base = `http://127.0.0.1:${port}`;
+
+    try {
+      const initial = createDemoState();
+      const firstTx = initial.transactions[0];
+
+      // 1. Save revision 1
+      const r1 = await fetch(`${base}/api/state`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ state: initial }),
+      }).then((r) => r.json());
+      expect(r1.revision).toBe(1);
+
+      // 2. Simulate overnight server sync updating to revision 2 with a new transaction
+      const serverUpdated = {
+        ...initial,
+        lastSyncedAt: Date.now() + 10000,
+        transactions: [
+          {
+            id: 'overnight_tx_999',
+            accountId: initial.accounts[0].id,
+            accountName: initial.accounts[0].name,
+            date: '2026-12-06',
+            timestamp: Math.floor(Date.now() / 1000) + 10,
+            amount: -42.0,
+            description: 'OVERNIGHT COFFEE',
+            payee: '',
+            merchant: 'Overnight Coffee',
+            pending: false,
+            categoryId: 'dining',
+          },
+          ...initial.transactions,
+        ],
+      };
+      const r2 = await fetch(`${base}/api/state`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ state: serverUpdated, baseRevision: 1 }),
+      }).then((r) => r.json());
+      expect(r2.revision).toBe(2);
+      expect(r2.merged).toBe(false);
+
+      // 3. Stale client (still at baseRevision 1) edits a category & adds a rule
+      const staleClientState = {
+        ...initial,
+        rules: [
+          { id: 'r_client', pattern: 'acme', categoryId: 'business_exp' as const, matchField: 'any' as const },
+        ],
+        transactions: initial.transactions.map((t) =>
+          t.id === firstTx.id ? { ...t, categoryId: 'travel', manualCategory: true } : t
+        ),
+      };
+      const r3 = await fetch(`${base}/api/state`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ state: staleClientState, baseRevision: 1 }),
+      }).then((r) => r.json());
+
+      expect(r3.merged).toBe(true);
+      expect(r3.revision).toBe(3);
+      // Overnight server transaction was NOT wiped out
+      expect(r3.state.transactions.some((t: { id: string }) => t.id === 'overnight_tx_999')).toBe(true);
+      // Client's manual category edit and new rule WERE preserved
+      const mergedFirst = r3.state.transactions.find((t: { id: string }) => t.id === firstTx.id);
+      expect(mergedFirst.categoryId).toBe('travel');
+      expect(mergedFirst.manualCategory).toBe(true);
+      expect(r3.state.rules.some((r: { pattern: string }) => r.pattern === 'acme')).toBe(true);
+    } finally {
+      srv.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

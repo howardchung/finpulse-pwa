@@ -1,0 +1,116 @@
+import type {
+  PersistedAccount,
+  PersistedAppState,
+  PersistedRule,
+  PersistedSnapshot,
+  PersistedTransaction,
+} from './sync.js';
+
+export interface RevisionedAppState extends PersistedAppState {
+  revision?: number;
+}
+
+/**
+ * Smart conflict merger used when a client submits PUT /api/state with a stale
+ * baseRevision (e.g. a daily SimpleFIN background sync or another device updated
+ * the server while the client tab was open).
+ *
+ * Strategy:
+ * - Preserves newer SimpleFIN balances, transactions, and snapshots from the server.
+ * - Preserves user's manual category edits, new rules, custom categories, and tax config
+ *   from the incoming client state.
+ */
+export function mergeConflictingStates(
+  serverState: RevisionedAppState,
+  clientState: RevisionedAppState
+): RevisionedAppState {
+  const serverSyncTs = serverState.lastSyncedAt ?? 0;
+  const clientSyncTs = clientState.lastSyncedAt ?? 0;
+  const serverIsNewerSync = serverSyncTs >= clientSyncTs;
+
+  // 1. Merge Categories (union by id; client edits to names/budgets win on overlap)
+  const catMap = new Map<string, Record<string, unknown>>();
+  for (const c of serverState.categories || []) {
+    const id = String(c.id || '');
+    if (id) catMap.set(id, c);
+  }
+  for (const c of clientState.categories || []) {
+    const id = String(c.id || '');
+    if (id) catMap.set(id, c);
+  }
+  const categories = Array.from(catMap.values());
+
+  // 2. Merge Rules (union by normalized pattern; client wins on overlap)
+  const ruleMap = new Map<string, PersistedRule>();
+  for (const r of serverState.rules || []) {
+    ruleMap.set(r.pattern.trim().toLowerCase(), r);
+  }
+  for (const r of clientState.rules || []) {
+    ruleMap.set(r.pattern.trim().toLowerCase(), r);
+  }
+  const rules = Array.from(ruleMap.values());
+
+  // 3. Merge Accounts (prefer balances from newer sync, union manual accounts)
+  const accMap = new Map<string, PersistedAccount>();
+  const primaryAccounts = serverIsNewerSync ? serverState.accounts : clientState.accounts;
+  const secondaryAccounts = serverIsNewerSync ? clientState.accounts : serverState.accounts;
+
+  for (const acc of secondaryAccounts || []) {
+    accMap.set(acc.id, acc);
+  }
+  for (const acc of primaryAccounts || []) {
+    const other = accMap.get(acc.id);
+    if (other && acc.isManual && other.isManual) {
+      // For manual accounts, prefer whichever has the newer balanceDate (or client edit)
+      accMap.set(acc.id, (clientState.accounts.find((a) => a.id === acc.id) || acc));
+    } else {
+      accMap.set(acc.id, acc);
+    }
+  }
+  const accounts = Array.from(accMap.values());
+
+  // 4. Merge Transactions (union by id; keep newly synced server txns + preserve manual categories)
+  const txMap = new Map<string, PersistedTransaction>();
+  for (const tx of serverState.transactions || []) {
+    txMap.set(tx.id, tx);
+  }
+  for (const cTx of clientState.transactions || []) {
+    const sTx = txMap.get(cTx.id);
+    if (!sTx) {
+      txMap.set(cTx.id, cTx);
+    } else {
+      // Both have this transaction: preserve manual categorization (client takes precedence if manually edited)
+      const base = serverIsNewerSync ? sTx : cTx;
+      if (cTx.manualCategory) {
+        txMap.set(cTx.id, { ...base, categoryId: cTx.categoryId, manualCategory: true });
+      } else if (sTx.manualCategory) {
+        txMap.set(cTx.id, { ...base, categoryId: sTx.categoryId, manualCategory: true });
+      } else {
+        txMap.set(cTx.id, base);
+      }
+    }
+  }
+  const transactions = Array.from(txMap.values()).sort((a, b) => b.timestamp - a.timestamp);
+
+  // 5. Merge Net Worth Snapshots (union by date; newer sync wins on same date)
+  const snapMap = new Map<string, PersistedSnapshot>();
+  const firstSnaps = serverIsNewerSync ? clientState.snapshots : serverState.snapshots;
+  const secondSnaps = serverIsNewerSync ? serverState.snapshots : clientState.snapshots;
+  for (const s of firstSnaps || []) snapMap.set(s.date, s);
+  for (const s of secondSnaps || []) snapMap.set(s.date, s);
+  const snapshots = Array.from(snapMap.values()).sort((a, b) => a.date.localeCompare(b.date));
+
+  return {
+    ...serverState,
+    ...clientState,
+    accessUrl: clientState.accessUrl || serverState.accessUrl,
+    demoMode: serverState.demoMode && clientState.demoMode,
+    lastSyncedAt: Math.max(serverSyncTs, clientSyncTs) || null,
+    syncErrors: serverIsNewerSync ? serverState.syncErrors : clientState.syncErrors,
+    accounts,
+    transactions,
+    categories,
+    rules,
+    snapshots,
+  };
+}
