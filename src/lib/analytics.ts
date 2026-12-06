@@ -373,3 +373,143 @@ export function buildNetWorthSeries(
 
   return Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
 }
+
+export interface Sp500Point {
+  date: string;
+  close: number;
+  pctReturn: number;
+}
+
+export interface InvestmentYtdSummary {
+  year: number;
+  investmentAccountCount: number;
+  currentValue: number;
+  ytdStartValue: number;
+  usedManualStart: boolean;
+  ytdGainDollar: number;
+  ytdReturnPct: number;
+  series: Array<{
+    date: string;
+    investmentsPct: number | null;
+    sp500Pct: number | null;
+  }>;
+}
+
+/**
+ * Computes YTD performance of accounts with type === 'investment' and aligns
+ * it against an S&P 500 YTD daily return series for side-by-side comparison.
+ */
+export function computeInvestmentYtdPerformance(
+  accounts: Account[],
+  transactions: Transaction[],
+  snapshots: NetWorthSnapshot[],
+  sp500Series: Sp500Point[],
+  manualYtdStartBalance?: number,
+  referenceDate: Date = new Date()
+): InvestmentYtdSummary {
+  const year = referenceDate.getFullYear();
+  const yearStart = `${year}-01-01`;
+
+  const invAccounts = accounts.filter((a) => a.type === 'investment');
+  const invIds = new Set(invAccounts.map((a) => a.id));
+  const currentValue =
+    Math.round(invAccounts.reduce((sum, a) => sum + a.balance, 0) * 100) / 100;
+
+  // Determine YTD starting investment value
+  let ytdStartValue = 0;
+  let usedManualStart = false;
+
+  if (typeof manualYtdStartBalance === 'number' && manualYtdStartBalance > 0) {
+    ytdStartValue = manualYtdStartBalance;
+    usedManualStart = true;
+  } else {
+    // Check recorded snapshots from this year that have investments recorded
+    const ytdSnaps = snapshots
+      .filter((s) => s.date >= yearStart && typeof s.investments === 'number' && s.investments > 0)
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    if (ytdSnaps.length > 0 && ytdSnaps[0].investments) {
+      ytdStartValue = ytdSnaps[0].investments;
+    } else {
+      // Back-calculate from YTD transactions on investment accounts
+      const ytdInvTxSum = transactions
+        .filter((t) => invIds.has(t.accountId) && t.date >= yearStart)
+        .reduce((sum, t) => sum + t.amount, 0);
+      ytdStartValue = Math.max(0, Math.round((currentValue - ytdInvTxSum) * 100) / 100);
+    }
+  }
+
+  const ytdGainDollar = Math.round((currentValue - ytdStartValue) * 100) / 100;
+  const ytdReturnPct =
+    ytdStartValue > 0 ? Math.round(((currentValue - ytdStartValue) / ytdStartValue) * 10000) / 100 : 0;
+
+  // Build YTD investment % trajectory by walking backward from currentValue on investment txns
+  // (or interpolating smoothly from ytdStartValue -> currentValue if using manual baseline)
+  const dateMap = new Map<string, { investmentsPct: number | null; sp500Pct: number | null }>();
+
+  // Sample S&P 500 points (weekly + first & last so the chart stays crisp)
+  const spPoints =
+    sp500Series.length > 55
+      ? sp500Series.filter((_, i) => i === 0 || i === sp500Series.length - 1 || i % 5 === 0)
+      : sp500Series;
+
+  for (const pt of spPoints) {
+    dateMap.set(pt.date, { investmentsPct: null, sp500Pct: pt.pctReturn });
+  }
+
+  const todayStr = `${year}-${String(referenceDate.getMonth() + 1).padStart(2, '0')}-${String(
+    referenceDate.getDate()
+  ).padStart(2, '0')}`;
+
+  // Ensure start-of-year and today anchors exist
+  const startDateAnchor = spPoints[0]?.date || yearStart;
+  const endDateAnchor = spPoints[spPoints.length - 1]?.date || todayStr;
+
+  // Collect any recorded YTD investment snapshots
+  const recordedInvPoints = new Map<string, number>();
+  recordedInvPoints.set(startDateAnchor, 0);
+  for (const s of snapshots) {
+    if (s.date >= yearStart && typeof s.investments === 'number' && ytdStartValue > 0) {
+      const pct = Math.round(((s.investments - ytdStartValue) / ytdStartValue) * 10000) / 100;
+      recordedInvPoints.set(s.date, pct);
+    }
+  }
+  recordedInvPoints.set(endDateAnchor, ytdReturnPct);
+
+  // If we have investment transactions YTD and no recorded snapshots, build monthly points
+  if (recordedInvPoints.size <= 2 && ytdStartValue > 0 && !usedManualStart) {
+    const ytdInvTxs = transactions
+      .filter((t) => invIds.has(t.accountId) && t.date >= yearStart)
+      .sort((a, b) => a.date.localeCompare(b.date));
+    let running = ytdStartValue;
+    for (const tx of ytdInvTxs) {
+      running += tx.amount;
+      const pct = Math.round(((running - ytdStartValue) / ytdStartValue) * 10000) / 100;
+      recordedInvPoints.set(tx.date, pct);
+    }
+  }
+
+  for (const [d, pct] of recordedInvPoints.entries()) {
+    const existing = dateMap.get(d);
+    if (existing) {
+      existing.investmentsPct = pct;
+    } else {
+      dateMap.set(d, { investmentsPct: pct, sp500Pct: null });
+    }
+  }
+
+  const series = Array.from(dateMap.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([date, vals]) => ({ date, ...vals }));
+
+  return {
+    year,
+    investmentAccountCount: invAccounts.length,
+    currentValue,
+    ytdStartValue,
+    usedManualStart,
+    ytdGainDollar,
+    ytdReturnPct,
+    series,
+  };
+}

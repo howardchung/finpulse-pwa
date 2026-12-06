@@ -189,6 +189,21 @@ export function buildSimpleFinAccountsRequest(
 const KING_COUNTY_PARCELS_URL =
   'https://gismaps.kingcounty.gov/arcgis/rest/services/Property/KingCo_PropertyInfo/MapServer/2/query';
 
+const YAHOO_SP500_YTD_URL =
+  'https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC?range=ytd&interval=1d';
+
+interface Sp500YtdPayload {
+  symbol: string;
+  name: string;
+  basePrice: number;
+  currentPrice: number;
+  ytdReturnPct: number;
+  series: Array<{ date: string; close: number; pctReturn: number }>;
+  fetchedAt: number;
+}
+
+let sp500Cache: { payload: Sp500YtdPayload; expiresAt: number } | null = null;
+
 const STREET_ABBREVS = new Map<string, string>([
   ['STREET', 'ST'],
   ['AVENUE', 'AVE'],
@@ -621,6 +636,97 @@ export function createAppServer({
         return sendJson(res, 502, { ...result, status: syncStatus });
       }
       return sendJson(res, 200, { ...result, status: syncStatus });
+    }
+
+    // Fetch S&P 500 (^GSPC) YTD performance (cached 1 hour in memory)
+    if (req.method === 'GET' && pathname === '/api/market/sp500-ytd') {
+      try {
+        if (sp500Cache && Date.now() < sp500Cache.expiresAt) {
+          return sendJson(res, 200, sp500Cache.payload);
+        }
+
+        const yfRes = await fetchImpl(YAHOO_SP500_YTD_URL, {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+            'User-Agent': 'Mozilla/5.0',
+          },
+        });
+
+        if (!yfRes.ok) {
+          return sendJson(res, 502, {
+            error: `Market data provider returned HTTP ${yfRes.status}`,
+          });
+        }
+
+        const data = (await yfRes.json()) as {
+          chart?: {
+            result?: Array<{
+              meta?: {
+                symbol?: string;
+                regularMarketPrice?: number;
+                chartPreviousClose?: number;
+              };
+              timestamp?: number[];
+              indicators?: {
+                quote?: Array<{ close?: Array<number | null> }>;
+              };
+            }>;
+          };
+        };
+
+        const result = data.chart?.result?.[0];
+        const timestamps = result?.timestamp || [];
+        const closes = result?.indicators?.quote?.[0]?.close || [];
+
+        const validPoints: Array<{ date: string; close: number }> = [];
+        for (let i = 0; i < timestamps.length; i++) {
+          const close = closes[i];
+          if (typeof close === 'number' && Number.isFinite(close)) {
+            const date = new Date(timestamps[i] * 1000).toISOString().slice(0, 10);
+            validPoints.push({ date, close });
+          }
+        }
+
+        if (validPoints.length === 0) {
+          return sendJson(res, 502, { error: 'No S&P 500 YTD price points available' });
+        }
+
+        const basePrice =
+          typeof result?.meta?.chartPreviousClose === 'number' &&
+          result.meta.chartPreviousClose > 0
+            ? result.meta.chartPreviousClose
+            : validPoints[0].close;
+
+        const currentPrice =
+          typeof result?.meta?.regularMarketPrice === 'number' &&
+          result.meta.regularMarketPrice > 0
+            ? result.meta.regularMarketPrice
+            : validPoints[validPoints.length - 1].close;
+
+        const series = validPoints.map((pt) => ({
+          date: pt.date,
+          close: Math.round(pt.close * 100) / 100,
+          pctReturn: Math.round(((pt.close - basePrice) / basePrice) * 10000) / 100,
+        }));
+
+        const payload: Sp500YtdPayload = {
+          symbol: '^GSPC',
+          name: 'S&P 500',
+          basePrice: Math.round(basePrice * 100) / 100,
+          currentPrice: Math.round(currentPrice * 100) / 100,
+          ytdReturnPct: Math.round(((currentPrice - basePrice) / basePrice) * 10000) / 100,
+          series,
+          fetchedAt: Date.now(),
+        };
+
+        sp500Cache = { payload, expiresAt: Date.now() + 60 * 60 * 1000 };
+        return sendJson(res, 200, payload);
+      } catch (err) {
+        return sendJson(res, 502, {
+          error: err instanceof Error ? err.message : 'Failed to fetch S&P 500 YTD performance',
+        });
+      }
     }
 
     // Lookup approximate property value from King County Assessor GIS API

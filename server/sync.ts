@@ -87,6 +87,7 @@ export interface PersistedSnapshot {
   assets: number;
   liabilities: number;
   netWorth: number;
+  investments?: number;
   source: 'sync' | 'manual' | 'reconstructed';
 }
 
@@ -305,12 +306,18 @@ export function mergeSimpleFinPayloadOnServer(
   const today = new Date(syncedAt);
   const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
 
+  const investmentsTotal =
+    Math.round(
+      allAccounts.filter((a) => a.type === 'investment').reduce((s, a) => s + a.balance, 0) * 100
+    ) / 100;
+
   const snapshots = prev.demoMode ? [] : prev.snapshots.filter((s) => s.date !== todayStr);
   snapshots.push({
     date: todayStr,
     assets,
     liabilities,
     netWorth,
+    investments: investmentsTotal,
     source: 'sync',
   });
   snapshots.sort((a, b) => a.date.localeCompare(b.date));

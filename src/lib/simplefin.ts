@@ -162,12 +162,17 @@ export function mergeSimpleFinPayload(
   const today = new Date();
   const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
 
+  const investmentsTotal = Math.round(
+    allAccounts.filter((a) => a.type === 'investment').reduce((s, a) => s + a.balance, 0) * 100
+  ) / 100;
+
   const snapshots = prev.demoMode ? [] : [...prev.snapshots.filter((s) => s.date !== todayStr)];
   snapshots.push({
     date: todayStr,
     assets: nw.assets,
     liabilities: nw.liabilities,
     netWorth: nw.netWorth,
+    investments: investmentsTotal,
     source: 'sync',
   });
   snapshots.sort((a, b) => a.date.localeCompare(b.date));

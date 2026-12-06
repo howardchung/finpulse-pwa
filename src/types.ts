@@ -123,6 +123,7 @@ export interface NetWorthSnapshot {
   assets: number;
   liabilities: number;
   netWorth: number;
+  investments?: number;
   source: 'sync' | 'manual' | 'reconstructed';
 }
 
@@ -161,5 +162,6 @@ export interface AppState {
   categories: Category[];
   rules: CategoryRule[];
   snapshots: NetWorthSnapshot[];
+  investmentYtdStartBalance?: number;
   taxConfig: TaxConfig;
 }

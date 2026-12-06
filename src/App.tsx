@@ -529,6 +529,9 @@ export const App: React.FC = () => {
               onUpdateManualAccount={handleUpdateManualAccount}
               onDeleteManualAccount={handleDeleteManualAccount}
               onAddManualSnapshot={handleAddManualSnapshot}
+              onUpdateInvestmentYtdStart={(val) =>
+                setState((prev) => ({ ...prev, investmentYtdStartBalance: val }))
+              }
             />
           )}
           {tab === 'cashflow' && <CashFlowView state={state} />}

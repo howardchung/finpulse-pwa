@@ -1,9 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Area,
   AreaChart,
   CartesianGrid,
   Legend,
+  Line,
+  LineChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -21,7 +24,12 @@ import {
   X,
 } from 'lucide-react';
 import type { Account, AccountType, AppState, NetWorthSnapshot } from '../types';
-import { buildNetWorthSeries, computeCurrentNetWorth } from '../lib/analytics';
+import {
+  buildNetWorthSeries,
+  computeCurrentNetWorth,
+  computeInvestmentYtdPerformance,
+  type Sp500Point,
+} from '../lib/analytics';
 import { formatCurrency, formatPercent, formatSignedCurrency } from '../lib/format';
 import {
   lookupKingCountyProperty,
@@ -38,6 +46,7 @@ interface NetWorthViewProps {
   ) => void;
   onDeleteManualAccount: (accountId: string) => void;
   onAddManualSnapshot: (snapshot: NetWorthSnapshot) => void;
+  onUpdateInvestmentYtdStart: (value: number | undefined) => void;
 }
 
 export const NetWorthView: React.FC<NetWorthViewProps> = ({
@@ -47,6 +56,7 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
   onUpdateManualAccount,
   onDeleteManualAccount,
   onAddManualSnapshot,
+  onUpdateInvestmentYtdStart,
 }) => {
   const [rangeMonths, setRangeMonths] = useState<3 | 6 | 12>(12);
   const [showAddAccount, setShowAddAccount] = useState(false);
@@ -75,7 +85,59 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
   const [snapAssets, setSnapAssets] = useState('');
   const [snapLiabilities, setSnapLiabilities] = useState('');
 
+  // S&P 500 YTD benchmark state
+  const [sp500, setSp500] = useState<{
+    basePrice: number;
+    currentPrice: number;
+    ytdReturnPct: number;
+    series: Sp500Point[];
+  } | null>(null);
+  const [sp500Loading, setSp500Loading] = useState(true);
+  const [sp500Error, setSp500Error] = useState<string | null>(null);
+  const [editingYtdStart, setEditingYtdStart] = useState(false);
+  const [ytdStartInput, setYtdStartInput] = useState(
+    state.investmentYtdStartBalance ? String(state.investmentYtdStartBalance) : ''
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/market/sp500-ytd')
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((d) => {
+        if (!cancelled) {
+          setSp500(d);
+          setSp500Error(null);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setSp500Error(err instanceof Error ? err.message : 'Unable to load S&P 500 data');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setSp500Loading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const nw = useMemo(() => computeCurrentNetWorth(state.accounts), [state.accounts]);
+
+  const invYtd = useMemo(
+    () =>
+      computeInvestmentYtdPerformance(
+        state.accounts,
+        state.transactions,
+        state.snapshots,
+        sp500?.series || [],
+        state.investmentYtdStartBalance
+      ),
+    [state.accounts, state.transactions, state.snapshots, sp500, state.investmentYtdStartBalance]
+  );
+
+  const relativeToSp500 =
+    sp500 !== null ? Math.round((invYtd.ytdReturnPct - sp500.ytdReturnPct) * 100) / 100 : null;
 
   const series = useMemo(
     () => buildNetWorthSeries(state.accounts, state.transactions, state.snapshots, rangeMonths),
@@ -379,6 +441,174 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
                 fill="none"
               />
             </AreaChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+
+      {/* Investments YTD vs S&P 500 Benchmark */}
+      <div className="card">
+        <div className="card-header">
+          <div>
+            <h3 className="card-title">Investments YTD vs. S&amp;P 500 ({invYtd.year})</h3>
+            <p className="card-subtitle">
+              Tracking {invYtd.investmentAccountCount} investment account
+              {invYtd.investmentAccountCount === 1 ? '' : 's'} ({formatCurrency(invYtd.currentValue, true)} current
+              {' · '}Jan 1 baseline {formatCurrency(invYtd.ytdStartValue, true)}
+              {invYtd.usedManualStart ? ' manual' : ' estimated'})
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            {editingYtdStart ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const v = ytdStartInput.trim();
+                  const n = v ? Number(v) : undefined;
+                  onUpdateInvestmentYtdStart(n && Number.isFinite(n) && n > 0 ? n : undefined);
+                  setEditingYtdStart(false);
+                }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+              >
+                <input
+                  type="number"
+                  step="0.01"
+                  className="input num"
+                  style={{ width: 135, padding: '5px 8px' }}
+                  placeholder="Jan 1 value ($)"
+                  value={ytdStartInput}
+                  onChange={(e) => setYtdStartInput(e.target.value)}
+                  autoFocus
+                />
+                <button type="submit" className="btn btn-primary btn-sm">
+                  <Check size={13} /> Save
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setEditingYtdStart(false)}
+                >
+                  <X size={13} />
+                </button>
+              </form>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setYtdStartInput(
+                    state.investmentYtdStartBalance
+                      ? String(state.investmentYtdStartBalance)
+                      : String(Math.round(invYtd.ytdStartValue))
+                  );
+                  setEditingYtdStart(true);
+                }}
+              >
+                <Pencil size={12} /> Set Jan 1 Value
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="kpi-grid" style={{ marginBottom: 16 }}>
+          <div className="kpi-card" style={{ background: 'var(--surface-subtle)' }}>
+            <div className="kpi-label">Your Investments YTD</div>
+            <div
+              className={`kpi-value num ${invYtd.ytdReturnPct >= 0 ? 'text-emerald' : 'text-rose'}`}
+            >
+              {invYtd.ytdReturnPct >= 0 ? '+' : ''}
+              {formatPercent(invYtd.ytdReturnPct)}
+            </div>
+            <div className="kpi-meta num">
+              {formatSignedCurrency(invYtd.ytdGainDollar)} ({formatCurrency(invYtd.currentValue, true)} total)
+            </div>
+          </div>
+
+          <div className="kpi-card" style={{ background: 'var(--surface-subtle)' }}>
+            <div className="kpi-label">S&amp;P 500 (^GSPC) YTD</div>
+            <div
+              className={`kpi-value num ${
+                sp500 && sp500.ytdReturnPct >= 0 ? 'text-emerald' : sp500 ? 'text-rose' : ''
+              }`}
+            >
+              {sp500Loading
+                ? 'Loading...'
+                : sp500
+                ? `${sp500.ytdReturnPct >= 0 ? '+' : ''}${formatPercent(sp500.ytdReturnPct)}`
+                : 'Unavailable'}
+            </div>
+            <div className="kpi-meta num">
+              {sp500
+                ? `${sp500.basePrice.toLocaleString()} → ${sp500.currentPrice.toLocaleString()}`
+                : sp500Error || 'Live benchmark'}
+            </div>
+          </div>
+
+          <div className="kpi-card" style={{ background: 'var(--surface-subtle)' }}>
+            <div className="kpi-label">Relative vs. S&amp;P 500</div>
+            <div
+              className={`kpi-value num ${
+                relativeToSp500 !== null
+                  ? relativeToSp500 >= 0
+                    ? 'text-emerald'
+                    : 'text-rose'
+                  : ''
+              }`}
+            >
+              {relativeToSp500 !== null
+                ? `${relativeToSp500 >= 0 ? '+' : ''}${formatPercent(relativeToSp500)}`
+                : '—'}
+            </div>
+            <div className="kpi-meta">
+              {relativeToSp500 !== null
+                ? relativeToSp500 >= 0
+                  ? 'Outperforming S&P 500'
+                  : 'Trailing S&P 500'
+                : 'Awaiting benchmark'}
+            </div>
+          </div>
+        </div>
+
+        <div style={{ width: '100%', height: 260 }}>
+          <ResponsiveContainer>
+            <LineChart data={invYtd.series}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+              <XAxis
+                dataKey="date"
+                tickFormatter={(v) => v.slice(5, 7) + '/' + v.slice(8, 10)}
+                tick={{ fontSize: 11, fill: '#64748b' }}
+              />
+              <YAxis
+                tickFormatter={(v) => `${v >= 0 ? '+' : ''}${v}%`}
+                tick={{ fontSize: 11, fill: '#64748b' }}
+                width={54}
+              />
+              <ReferenceLine y={0} stroke="#cbd5e1" />
+              <Tooltip
+                formatter={(val, name) => [
+                  `${Number(val) >= 0 ? '+' : ''}${Number(val).toFixed(2)}%`,
+                  name,
+                ]}
+              />
+              <Legend />
+              <Line
+                type="monotone"
+                dataKey="sp500Pct"
+                name="S&P 500 (% YTD)"
+                stroke="#10b981"
+                strokeWidth={2}
+                dot={false}
+                connectNulls
+              />
+              <Line
+                type="monotone"
+                dataKey="investmentsPct"
+                name="Your Investments (% YTD)"
+                stroke="#4f46e5"
+                strokeWidth={2.5}
+                dot={{ r: 3 }}
+                connectNulls
+              />
+            </LineChart>
           </ResponsiveContainer>
         </div>
       </div>
