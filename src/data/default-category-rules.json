@@ -23,6 +23,7 @@
   { "pattern": "you sold", "categoryId": "transfer" },
   { "pattern": "redemption from core", "categoryId": "transfer" },
   { "pattern": "redemption into", "categoryId": "transfer" },
+  { "pattern": "rewards redemption", "categoryId": "transfer" },
   { "pattern": "purchase into fidelity", "categoryId": "transfer" },
   { "pattern": "partic contr", "categoryId": "transfer" },
   { "pattern": "robinhood", "categoryId": "transfer" },
