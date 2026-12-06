@@ -26,3 +26,38 @@ Open [http://localhost:3001](http://localhost:3001).
 npm run dev   # Vite dev server (:5173) + TypeScript API server (:3001)
 npm test      # Run Vitest unit & API tests
 ```
+
+## Deploying on Dokku
+
+This repo includes a multi-stage `Dockerfile` and a `CHECKS` file for zero-downtime Dokku deploys.
+
+On your Dokku server:
+```bash
+# 1. Create the app
+dokku apps:create finpulse
+
+# 2. Mount persistent storage for data/state.json
+dokku storage:ensure-directory finpulse --chown false
+dokku storage:mount finpulse /var/lib/dokku/data/storage/finpulse:/app/data
+
+# 3. Map HTTP port 80 -> container port 5000
+dokku ports:set finpulse http:80:5000
+
+# 4. (Recommended) Enable Basic Auth so your financial data is password-protected
+dokku http-auth:enable finpulse <username> <password>
+
+# 5. (Optional) Configure daily SimpleFIN sync interval (defaults to 24h)
+dokku config:set finpulse SIMPLEFIN_SYNC_INTERVAL_HOURS=24
+```
+
+From your local machine:
+```bash
+git remote add dokku dokku@<your-dokku-host>:finpulse
+git push dokku main
+```
+
+Then enable HTTPS on your Dokku server (required for PWA install & Service Worker):
+```bash
+dokku domains:set finpulse finpulse.<your-domain>
+dokku letsencrypt:enable finpulse
+```
