@@ -30,7 +30,8 @@
   { "pattern": "fidelity", "categoryId": "transfer" },
   { "pattern": "vanguard", "categoryId": "transfer" },
   { "pattern": "charles schwab", "categoryId": "transfer" },
-  { "pattern": "cash advance", "categoryId": "transfer" },
+  { "pattern": "reinvestment portfolio", "categoryId": "transfer" },
+  { "pattern": "cash advance", "categoryId": "other" },
 
   { "pattern": "payroll", "categoryId": "salary" },
   { "pattern": "direct deposit", "categoryId": "salary" },
@@ -251,6 +252,7 @@
   { "pattern": "dropbox", "categoryId": "subscriptions" },
 
   { "pattern": "amazon web services", "categoryId": "business_exp" },
+  { "pattern": "amazon pharmacy", "categoryId": "healthcare" },
   { "pattern": "figma", "categoryId": "business_exp" },
 
   { "pattern": "amazon", "categoryId": "shopping" },
@@ -263,7 +265,7 @@
   { "pattern": "home depot", "categoryId": "shopping" },
   { "pattern": "lowe's", "categoryId": "shopping" },
   { "pattern": "pop mart", "categoryId": "shopping" },
-  { "pattern": "great clips", "categoryId": "shopping" },
+  { "pattern": "great clips", "categoryId": "healthcare" },
   { "pattern": "nordstrom", "categoryId": "shopping" },
   { "pattern": "uniqlo", "categoryId": "shopping" },
   { "pattern": "sephora", "categoryId": "shopping" },
