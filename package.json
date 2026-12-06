@@ -4,12 +4,12 @@
   "description": "SimpleFIN-powered budget, net worth, cash flow, and federal tax tracking PWA",
   "type": "module",
   "scripts": {
-    "dev": "npm run build:server && node dist-server/dev.js",
-    "dev:server": "npm run build:server && node dist-server/index.js",
+    "dev": "npm run build:server && node --env-file-if-exists=.env dist-server/dev.js",
+    "dev:server": "npm run build:server && node --env-file-if-exists=.env dist-server/index.js",
     "dev:client": "vite",
     "build:server": "tsc -p tsconfig.server.json",
     "build": "tsc && npm run build:server && vite build",
-    "start": "node dist-server/index.js",
+    "start": "node --env-file-if-exists=.env dist-server/index.js",
     "test": "vitest run"
   },
   "dependencies": {
