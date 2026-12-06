@@ -160,9 +160,17 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
           </div>
         </div>
 
-        <div className="grid-2" style={{ alignItems: 'center' }}>
+        <div className="grid-2" style={{ alignItems: 'start' }}>
           {/* Visual Chart */}
-          <div style={{ width: '100%', height: 300 }}>
+          <div
+            style={{
+              width: '100%',
+              height:
+                groupBy === 'merchant'
+                  ? Math.max(300, Math.min(20, merchantRows.length) * 26 + 40)
+                  : 300,
+            }}
+          >
             {groupBy === 'category' ? (
               <ResponsiveContainer>
                 <PieChart>
@@ -186,7 +194,7 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
             ) : (
               <ResponsiveContainer>
                 <BarChart
-                  data={merchantRows.slice(0, 10)}
+                  data={merchantRows.slice(0, 20)}
                   layout="vertical"
                   margin={{ left: 10, right: 20 }}
                 >
@@ -199,12 +207,12 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
                   <YAxis
                     type="category"
                     dataKey="merchant"
-                    width={120}
+                    width={135}
                     tick={{ fontSize: 11, fill: '#334155' }}
                   />
                   <Tooltip formatter={(val) => formatCurrency(Number(val))} />
                   <Bar dataKey="total" name="Total" radius={[0, 4, 4, 0]}>
-                    {merchantRows.slice(0, 10).map((entry) => (
+                    {merchantRows.slice(0, 20).map((entry) => (
                       <Cell key={entry.merchant} fill={entry.primaryCategoryColor} />
                     ))}
                   </Bar>
@@ -214,7 +222,10 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
           </div>
 
           {/* Ranked Table */}
-          <div className="table-wrap" style={{ maxHeight: 340, overflowY: 'auto' }}>
+          <div
+            className="table-wrap"
+            style={{ maxHeight: groupBy === 'merchant' ? 560 : 340, overflowY: 'auto' }}
+          >
             <table>
               <thead>
                 <tr>
