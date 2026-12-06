@@ -11,7 +11,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, X } from 'lucide-react';
 import type { AppState, Transaction } from '../types';
 import {
   aggregateByCategory,
@@ -33,6 +33,9 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
   const [groupBy, setGroupBy] = useState<'category' | 'merchant'>('category');
   const [flowMode, setFlowMode] = useState<'expense' | 'income'>('expense');
   const [timeframe, setTimeframe] = useState<TimeframeKey>('3m');
+  const [drilldownSort, setDrilldownSort] = useState<
+    'date_desc' | 'date_asc' | 'amount_abs_desc' | 'amount_asc' | 'amount_desc'
+  >('date_desc');
   const [selectedDrilldown, setSelectedDrilldown] = useState<{
     title: string;
     transactions: Transaction[];
@@ -60,6 +63,25 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
   );
 
   const isSingleMonth = timeframe === 'this_month' || timeframe === 'last_month';
+
+  const sortedDrilldownTxs = useMemo(() => {
+    if (!selectedDrilldown) return [];
+    return [...selectedDrilldown.transactions].sort((a, b) => {
+      switch (drilldownSort) {
+        case 'date_asc':
+          return a.timestamp - b.timestamp;
+        case 'amount_desc':
+          return b.amount - a.amount;
+        case 'amount_asc':
+          return a.amount - b.amount;
+        case 'amount_abs_desc':
+          return Math.abs(b.amount) - Math.abs(a.amount);
+        case 'date_desc':
+        default:
+          return b.timestamp - a.timestamp;
+      }
+    });
+  }, [selectedDrilldown, drilldownSort]);
 
   return (
     <>
@@ -297,26 +319,79 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
                 {selectedDrilldown.transactions.length} matching transactions — click any category to recategorize
               </p>
             </div>
-            <button
-              className="btn btn-sm btn-ghost"
-              onClick={() => setSelectedDrilldown(null)}
-            >
-              <X size={15} /> Close
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <select
+                className="select"
+                value={drilldownSort}
+                onChange={(e) => setDrilldownSort(e.target.value as typeof drilldownSort)}
+                aria-label="Sort category transactions"
+              >
+                <option value="date_desc">Sort: Date (Newest)</option>
+                <option value="date_asc">Sort: Date (Oldest)</option>
+                <option value="amount_abs_desc">Sort: Largest Amount</option>
+                <option value="amount_asc">Sort: Amount (Low → High)</option>
+                <option value="amount_desc">Sort: Amount (High → Low)</option>
+              </select>
+              <button
+                className="btn btn-sm btn-ghost"
+                onClick={() => setSelectedDrilldown(null)}
+              >
+                <X size={15} /> Close
+              </button>
+            </div>
           </div>
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Date</th>
+                  <th
+                    style={{ cursor: 'pointer', userSelect: 'none' }}
+                    onClick={() =>
+                      setDrilldownSort((s) => (s === 'date_desc' ? 'date_asc' : 'date_desc'))
+                    }
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      Date
+                      {drilldownSort === 'date_desc' ? (
+                        <ArrowDown size={12} />
+                      ) : drilldownSort === 'date_asc' ? (
+                        <ArrowUp size={12} />
+                      ) : (
+                        <ArrowUpDown size={12} opacity={0.45} />
+                      )}
+                    </span>
+                  </th>
                   <th>Merchant</th>
                   <th>Account</th>
                   <th>Category</th>
-                  <th className="text-right">Amount</th>
+                  <th
+                    className="text-right"
+                    style={{ cursor: 'pointer', userSelect: 'none' }}
+                    onClick={() =>
+                      setDrilldownSort((s) =>
+                        s === 'amount_abs_desc'
+                          ? 'amount_asc'
+                          : s === 'amount_asc'
+                          ? 'amount_desc'
+                          : 'amount_abs_desc'
+                      )
+                    }
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, justifyContent: 'flex-end' }}>
+                      Amount
+                      {drilldownSort === 'amount_desc' || drilldownSort === 'amount_abs_desc' ? (
+                        <ArrowDown size={12} />
+                      ) : drilldownSort === 'amount_asc' ? (
+                        <ArrowUp size={12} />
+                      ) : (
+                        <ArrowUpDown size={12} opacity={0.45} />
+                      )}
+                    </span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                {selectedDrilldown.transactions.map((tx) => (
+                {sortedDrilldownTxs.map((tx) => (
                   <tr key={tx.id}>
                     <td className="num text-muted">{tx.date}</td>
                     <td>
