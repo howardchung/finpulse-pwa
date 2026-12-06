@@ -297,6 +297,59 @@ describe('Federal Tax Estimator', () => {
     expect(est2027.taxableIncome).toBe(166800);
     expect(est2027.marginalRate).toBe(0.22);
   });
+
+  it('handles Short-Term & Long-Term Capital Gains and caps net Capital Losses at $3,000', () => {
+    const emptyYtd = extractYtdTaxMetrics([], DEFAULT_CATEGORIES, 2026);
+
+    // Gain netting: -$5,000 ST loss + $25,000 LT gain = $20,000 net LTCG (taxed at 15% = $3,000)
+    const gainEst = calculateFederalTax(
+      {
+        ...DEFAULT_TAX_CONFIG,
+        taxYear: 2026,
+        filingStatus: 'single',
+        useTrackedIncome: false,
+        manualW2Income: 100000,
+        manual1099Income: 0,
+        manualBusinessExpenses: 0,
+        manualInvestmentIncome: 0,
+        manualQualifiedDividends: 0,
+        shortTermCapGains: -5000,
+        longTermCapGains: 25000,
+        preTax401k: 0,
+        preTaxHsa: 0,
+        preTaxHealth: 0,
+        deductionMode: 'standard',
+      },
+      emptyYtd
+    );
+    expect(gainEst.shortTermCapGains).toBe(0);
+    expect(gainEst.longTermCapGains).toBe(20000);
+    expect(gainEst.qualifiedDividendTax).toBeCloseTo(3000, 2);
+
+    // Net loss of -$10,000 capped at $3,000 deduction
+    const lossEst = calculateFederalTax(
+      {
+        ...DEFAULT_TAX_CONFIG,
+        taxYear: 2026,
+        filingStatus: 'single',
+        useTrackedIncome: false,
+        manualW2Income: 100000,
+        manual1099Income: 0,
+        manualBusinessExpenses: 0,
+        manualInvestmentIncome: 0,
+        manualQualifiedDividends: 0,
+        shortTermCapGains: -10000,
+        longTermCapGains: 0,
+        preTax401k: 0,
+        preTaxHsa: 0,
+        preTaxHealth: 0,
+        deductionMode: 'standard',
+      },
+      emptyYtd
+    );
+    expect(lossEst.capitalLossDeduction).toBe(3000);
+    expect(lossEst.grossIncome).toBe(97000);
+  });
 });
 
 describe('Server state persistence API', () => {

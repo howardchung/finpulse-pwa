@@ -106,6 +106,9 @@ export interface FederalTaxEstimate {
   selfEmploymentNet: number;
   investmentIncome: number; // Ordinary interest & non-qualified dividends
   qualifiedDividends: number;
+  shortTermCapGains: number; // Net positive STCG taxed at ordinary rates
+  longTermCapGains: number; // Net positive LTCG taxed at 0%/15%/20%
+  capitalLossDeduction: number; // Net capital loss deduction (up to $3,000 / $1,500 MFS)
   grossIncome: number;
   halfSeTaxDeduction: number;
   aboveTheLineDeductions: number;
@@ -142,6 +145,8 @@ export const DEFAULT_TAX_CONFIG: TaxConfig = {
   manualBusinessExpenses: 2500,
   manualInvestmentIncome: 1400,
   manualQualifiedDividends: 2200,
+  shortTermCapGains: 0,
+  longTermCapGains: 0,
   preTax401k: 12000,
   preTaxHsa: 3000,
   preTaxHealth: 2400,
@@ -246,6 +251,29 @@ export function calculateFederalTax(
     ? Math.round(ytd.qualifiedDividends * factor)
     : Math.max(0, config.manualQualifiedDividends ?? 0);
 
+  // Schedule D Capital Gains / Losses Netting (always applied from inputs)
+  const rawStcg = Number.isFinite(config.shortTermCapGains) ? (config.shortTermCapGains as number) : 0;
+  const rawLtcg = Number.isFinite(config.longTermCapGains) ? (config.longTermCapGains as number) : 0;
+  const combinedCapGain = rawStcg + rawLtcg;
+
+  let shortTermCapGains = 0;
+  let longTermCapGains = 0;
+  let capitalLossDeduction = 0;
+
+  if (combinedCapGain < 0) {
+    const lossCap = config.filingStatus === 'mfs' ? 1500 : 3000;
+    capitalLossDeduction = Math.min(Math.abs(combinedCapGain), lossCap);
+  } else if (rawStcg >= 0 && rawLtcg >= 0) {
+    shortTermCapGains = rawStcg;
+    longTermCapGains = rawLtcg;
+  } else if (rawStcg < 0) {
+    // ST loss offsets LT gain
+    longTermCapGains = combinedCapGain;
+  } else {
+    // LT loss offsets ST gain
+    shortTermCapGains = combinedCapGain;
+  }
+
   // Self-Employment Tax (Schedule SE)
   let selfEmploymentTax = 0;
   if (selfEmploymentNet >= 400) {
@@ -264,7 +292,16 @@ export function calculateFederalTax(
   const totalEarned = w2Income + selfEmploymentNet * 0.9235;
   const additionalMedicareTax = Math.max(0, totalEarned - medThreshold) * 0.009;
 
-  const grossIncome = w2Income + selfEmploymentNet + investmentIncome + qualifiedDividends;
+  const grossIncome = Math.max(
+    0,
+    w2Income +
+      selfEmploymentNet +
+      investmentIncome +
+      qualifiedDividends +
+      shortTermCapGains +
+      longTermCapGains -
+      capitalLossDeduction
+  );
   const aboveTheLineDeductions =
     Math.max(0, config.preTax401k) +
     Math.max(0, config.preTaxHsa) +
@@ -275,7 +312,10 @@ export function calculateFederalTax(
 
   // Net Investment Income Tax (3.8% NIIT on lesser of net investment income or MAGI over threshold)
   const niitThreshold = params.niitThreshold[config.filingStatus];
-  const totalNetInvestmentIncome = investmentIncome + qualifiedDividends;
+  const totalNetInvestmentIncome = Math.max(
+    0,
+    investmentIncome + qualifiedDividends + shortTermCapGains + longTermCapGains - capitalLossDeduction
+  );
   const niitBase = Math.min(totalNetInvestmentIncome, Math.max(0, agi - niitThreshold));
   const niitTax = niitBase * 0.038;
 
@@ -297,8 +337,9 @@ export function calculateFederalTax(
 
   const taxableIncome = Math.max(0, agi - deductionApplied);
 
-  // Stack qualified dividends on top of ordinary taxable income per IRS QDCG Worksheet
-  const qualifiedDivsTaxable = Math.min(qualifiedDividends, taxableIncome);
+  // Stack qualified dividends + net LTCG on top of ordinary taxable income per IRS QDCG Worksheet
+  const preferentialIncome = qualifiedDividends + longTermCapGains;
+  const qualifiedDivsTaxable = Math.min(preferentialIncome, taxableIncome);
   const ordinaryTaxableIncome = Math.max(0, taxableIncome - qualifiedDivsTaxable);
 
   // Progressive ordinary income tax brackets
@@ -356,6 +397,9 @@ export function calculateFederalTax(
     selfEmploymentNet,
     investmentIncome,
     qualifiedDividends,
+    shortTermCapGains,
+    longTermCapGains,
+    capitalLossDeduction,
     grossIncome,
     halfSeTaxDeduction,
     aboveTheLineDeductions,

@@ -138,7 +138,9 @@ export interface TaxConfig {
   manual1099Income: number;
   manualBusinessExpenses: number;
   manualInvestmentIncome: number; // Ordinary interest & non-qualified dividends
-  manualQualifiedDividends?: number; // Qualified dividends & LTCG (0%/15%/20%)
+  manualQualifiedDividends?: number; // Qualified dividends (0%/15%/20%)
+  shortTermCapGains?: number; // Realized short-term capital gains/losses (ordinary rates)
+  longTermCapGains?: number; // Realized long-term capital gains/losses (0%/15%/20%)
   preTax401k: number;
   preTaxHsa: number;
   preTaxHealth: number;

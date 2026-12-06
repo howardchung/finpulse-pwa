@@ -186,11 +186,34 @@ export const TaxEstimateView: React.FC<TaxEstimateViewProps> = ({
                   <input type="number" className="input" value={cfg.manualInvestmentIncome} onChange={numChange('manualInvestmentIncome')} />
                 </div>
                 <div className="field">
-                  <label>Qualified Dividends & LTCG ($)</label>
+                  <label>Qualified Dividends ($)</label>
                   <input type="number" className="input" value={cfg.manualQualifiedDividends ?? 0} onChange={numChange('manualQualifiedDividends')} />
                 </div>
               </div>
             )}
+
+            <div className="form-grid">
+              <div className="field">
+                <label>Short-Term Capital Gains / Loss ($)</label>
+                <input
+                  type="number"
+                  className="input"
+                  placeholder="0 (negative for loss)"
+                  value={cfg.shortTermCapGains ?? 0}
+                  onChange={numChange('shortTermCapGains')}
+                />
+              </div>
+              <div className="field">
+                <label>Long-Term Capital Gains / Loss ($)</label>
+                <input
+                  type="number"
+                  className="input"
+                  placeholder="0 (negative for loss)"
+                  value={cfg.longTermCapGains ?? 0}
+                  onChange={numChange('longTermCapGains')}
+                />
+              </div>
+            </div>
 
             <div className="form-grid">
               <div className="field">
@@ -329,6 +352,26 @@ export const TaxEstimateView: React.FC<TaxEstimateViewProps> = ({
                   <td>Qualified Dividends (0% / 15% / 20%)</td>
                   <td className="text-right num">{formatCurrency(est.qualifiedDividends)}</td>
                 </tr>
+                {est.shortTermCapGains > 0 && (
+                  <tr>
+                    <td>Short-Term Capital Gains (Ordinary)</td>
+                    <td className="text-right num">{formatCurrency(est.shortTermCapGains)}</td>
+                  </tr>
+                )}
+                {est.longTermCapGains > 0 && (
+                  <tr>
+                    <td>Long-Term Capital Gains (0% / 15% / 20%)</td>
+                    <td className="text-right num">{formatCurrency(est.longTermCapGains)}</td>
+                  </tr>
+                )}
+                {est.capitalLossDeduction > 0 && (
+                  <tr>
+                    <td className="text-muted">Capital Loss Deduction (capped)</td>
+                    <td className="text-right num text-emerald">
+                      −{formatCurrency(est.capitalLossDeduction)}
+                    </td>
+                  </tr>
+                )}
                 <tr>
                   <td><strong>Gross Income</strong></td>
                   <td className="text-right num"><strong>{formatCurrency(est.grossIncome)}</strong></td>
@@ -375,12 +418,14 @@ export const TaxEstimateView: React.FC<TaxEstimateViewProps> = ({
                         <strong className="num" style={{ color: 'var(--text)' }}>
                           {formatCurrency(est.ordinaryTaxableIncome)}
                         </strong>
-                        {est.qualifiedDividends > 0 && (
+                        {(est.qualifiedDividends + est.longTermCapGains) > 0 && (
                           <span>
                             {' '}
                             (Total taxable {formatCurrency(est.taxableIncome)} −{' '}
-                            {formatCurrency(Math.min(est.qualifiedDividends, est.taxableIncome))}{' '}
-                            qualified dividends taxed separately)
+                            {formatCurrency(
+                              Math.min(est.qualifiedDividends + est.longTermCapGains, est.taxableIncome)
+                            )}{' '}
+                            qualified divs &amp; LTCG taxed separately)
                           </span>
                         )}
                       </div>
@@ -430,9 +475,9 @@ export const TaxEstimateView: React.FC<TaxEstimateViewProps> = ({
                     </td>
                   </tr>
                 )}
-                {est.qualifiedDividends > 0 && (
+                {(est.qualifiedDividends + est.longTermCapGains) > 0 && (
                   <tr>
-                    <td>Qualified Dividend Tax (0% / 15% / 20%)</td>
+                    <td>Qualified Divs &amp; LTCG Tax (0% / 15% / 20%)</td>
                     <td className="text-right num">{formatCurrency(est.qualifiedDividendTax)}</td>
                   </tr>
                 )}
