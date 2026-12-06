@@ -60,6 +60,16 @@ const NAV_ITEMS: Array<{ key: TabKey; label: string; shortLabel: string; icon: R
   { key: 'categories', label: 'Categories & Rules', shortLabel: 'Rules', icon: Tags },
 ];
 
+const VALID_TABS = new Set<TabKey>(NAV_ITEMS.map((n) => n.key));
+
+function getTabFromHash(): TabKey {
+  const raw = window.location.hash.replace(/^#\/?/, '').split('?')[0].toLowerCase();
+  if (VALID_TABS.has(raw as TabKey)) {
+    return raw as TabKey;
+  }
+  return 'dashboard';
+}
+
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
@@ -67,7 +77,23 @@ interface BeforeInstallPromptEvent extends Event {
 
 export const App: React.FC = () => {
   const [state, setState] = useState<AppState>(() => loadAppState());
-  const [tab, setTab] = useState<TabKey>('dashboard');
+  const [tab, setTabState] = useState<TabKey>(() => getTabFromHash());
+
+  const setTab = (next: TabKey) => {
+    setTabState(next);
+    const targetHash = `#/${next}`;
+    if (window.location.hash !== targetHash) {
+      window.location.hash = targetHash;
+    }
+  };
+
+  useEffect(() => {
+    const onHashChange = () => {
+      setTabState(getTabFromHash());
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
   const [showSyncModal, setShowSyncModal] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
   const [quickSyncing, setQuickSyncing] = useState(false);
