@@ -385,6 +385,28 @@ export function createAppServer({
     }
   }
 
+  // Hydrate state.json from private GitHub data repo on startup (if local disk is empty)
+  let startupHydration: Promise<void> | null = null;
+  if (githubStore && !fs.existsSync(dataFile)) {
+    startupHydration = (async () => {
+      try {
+        const pulled = await githubStore.pull();
+        if (pulled?.state) {
+          writePersistedState(dataFile, pulled.state);
+          syncStatus.nextRunAt = computeNextRunAt();
+          console.log(`[GitHubStore] Hydrated state.json from ${githubStore.repo} on startup`);
+        }
+      } catch (err) {
+        console.error(
+          `[GitHubStore] Startup pull failed:`,
+          err instanceof Error ? err.message : err
+        );
+      } finally {
+        startupHydration = null;
+      }
+    })();
+  }
+
   // Check every 15 minutes whether the daily SimpleFIN sync is due
   let schedulerTimer: NodeJS.Timeout | null = null;
   if (enableBackgroundSync) {
@@ -412,6 +434,9 @@ export function createAppServer({
     // Read persisted app state from disk (or hydrate from private GitHub data repo)
     if (req.method === 'GET' && pathname === '/api/state') {
       try {
+        if (startupHydration) {
+          await startupHydration;
+        }
         let state = readPersistedState(dataFile);
         if (!state && githubStore) {
           const pulled = await githubStore.pull();
