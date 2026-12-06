@@ -386,8 +386,11 @@ export interface InvestmentYtdSummary {
   currentValue: number;
   ytdStartValue: number;
   usedManualStart: boolean;
-  ytdGainDollar: number;
-  ytdReturnPct: number;
+  netContributions: number;
+  usedManualContributions: boolean;
+  totalBalanceChange: number;
+  ytdGainDollar: number; // Market gain (excludes net external contributions)
+  ytdReturnPct: number; // Modified Dietz contribution-adjusted % return
   series: Array<{
     date: string;
     investmentsPct: number | null;
@@ -395,9 +398,17 @@ export interface InvestmentYtdSummary {
   }>;
 }
 
+const INTERNAL_INVESTMENT_FLOW_RE =
+  /(dividend|interest|reinvest|distribution|buy\s+shares|investment\s+buy|investment\s+sell|you\s+sold|you\s+bought|redemption\s+from\s+core|redemption\s+into|purchase\s+into\s+fidelity|morning\s+trade|\bspaxx\b|\bfdrxx\b)/i;
+
+function isExternalInvestmentCashFlow(tx: Transaction): boolean {
+  const hay = `${tx.description} ${tx.payee} ${tx.merchant}`;
+  return !INTERNAL_INVESTMENT_FLOW_RE.test(hay);
+}
+
 /**
- * Computes YTD performance of accounts with type === 'investment' and aligns
- * it against an S&P 500 YTD daily return series for side-by-side comparison.
+ * Computes contribution-adjusted (Modified Dietz) YTD performance of accounts with
+ * type === 'investment' and aligns it against an S&P 500 YTD daily return series.
  */
 export function computeInvestmentYtdPerformance(
   accounts: Account[],
@@ -405,15 +416,25 @@ export function computeInvestmentYtdPerformance(
   snapshots: NetWorthSnapshot[],
   sp500Series: Sp500Point[],
   manualYtdStartBalance?: number,
+  manualYtdContributions?: number,
   referenceDate: Date = new Date()
 ): InvestmentYtdSummary {
   const year = referenceDate.getFullYear();
   const yearStart = `${year}-01-01`;
+  const yearStartMs = new Date(year, 0, 1).getTime();
+  const refMs = Math.max(yearStartMs + 86400000, referenceDate.getTime());
+  const totalPeriodMs = refMs - yearStartMs;
 
   const invAccounts = accounts.filter((a) => a.type === 'investment');
   const invIds = new Set(invAccounts.map((a) => a.id));
   const currentValue =
     Math.round(invAccounts.reduce((sum, a) => sum + a.balance, 0) * 100) / 100;
+
+  const ytdInvTxs = transactions
+    .filter((t) => invIds.has(t.accountId) && t.date >= yearStart)
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  const externalFlows = ytdInvTxs.filter(isExternalInvestmentCashFlow);
 
   // Determine YTD starting investment value
   let ytdStartValue = 0;
@@ -423,7 +444,6 @@ export function computeInvestmentYtdPerformance(
     ytdStartValue = manualYtdStartBalance;
     usedManualStart = true;
   } else {
-    // Check recorded snapshots from this year that have investments recorded
     const ytdSnaps = snapshots
       .filter((s) => s.date >= yearStart && typeof s.investments === 'number' && s.investments > 0)
       .sort((a, b) => a.date.localeCompare(b.date));
@@ -431,23 +451,39 @@ export function computeInvestmentYtdPerformance(
     if (ytdSnaps.length > 0 && ytdSnaps[0].investments) {
       ytdStartValue = ytdSnaps[0].investments;
     } else {
-      // Back-calculate from YTD transactions on investment accounts
-      const ytdInvTxSum = transactions
-        .filter((t) => invIds.has(t.accountId) && t.date >= yearStart)
-        .reduce((sum, t) => sum + t.amount, 0);
+      const ytdInvTxSum = ytdInvTxs.reduce((sum, t) => sum + t.amount, 0);
       ytdStartValue = Math.max(0, Math.round((currentValue - ytdInvTxSum) * 100) / 100);
     }
   }
 
-  const ytdGainDollar = Math.round((currentValue - ytdStartValue) * 100) / 100;
-  const ytdReturnPct =
-    ytdStartValue > 0 ? Math.round(((currentValue - ytdStartValue) / ytdStartValue) * 10000) / 100 : 0;
+  // Compute net external contributions & Modified Dietz time-weighted capital
+  let netContributions = 0;
+  let weightedContributions = 0;
+  let usedManualContributions = false;
 
-  // Build YTD investment % trajectory by walking backward from currentValue on investment txns
-  // (or interpolating smoothly from ytdStartValue -> currentValue if using manual baseline)
+  if (typeof manualYtdContributions === 'number' && Number.isFinite(manualYtdContributions)) {
+    netContributions = Math.round(manualYtdContributions * 100) / 100;
+    weightedContributions = netContributions * 0.5;
+    usedManualContributions = true;
+  } else {
+    for (const tx of externalFlows) {
+      netContributions += tx.amount;
+      const txMs = Math.min(refMs, Math.max(yearStartMs, tx.timestamp * 1000));
+      const weight = (refMs - txMs) / totalPeriodMs;
+      weightedContributions += tx.amount * weight;
+    }
+    netContributions = Math.round(netContributions * 100) / 100;
+  }
+
+  const totalBalanceChange = Math.round((currentValue - ytdStartValue) * 100) / 100;
+  const ytdGainDollar = Math.round((currentValue - ytdStartValue - netContributions) * 100) / 100;
+  const avgCapital = ytdStartValue + weightedContributions;
+  const ytdReturnPct =
+    avgCapital > 0 ? Math.round((ytdGainDollar / avgCapital) * 10000) / 100 : 0;
+
+  // Build YTD comparison series against S&P 500
   const dateMap = new Map<string, { investmentsPct: number | null; sp500Pct: number | null }>();
 
-  // Sample S&P 500 points (weekly + first & last so the chart stays crisp)
   const spPoints =
     sp500Series.length > 55
       ? sp500Series.filter((_, i) => i === 0 || i === sp500Series.length - 1 || i % 5 === 0)
@@ -461,33 +497,27 @@ export function computeInvestmentYtdPerformance(
     referenceDate.getDate()
   ).padStart(2, '0')}`;
 
-  // Ensure start-of-year and today anchors exist
   const startDateAnchor = spPoints[0]?.date || yearStart;
   const endDateAnchor = spPoints[spPoints.length - 1]?.date || todayStr;
 
-  // Collect any recorded YTD investment snapshots
   const recordedInvPoints = new Map<string, number>();
   recordedInvPoints.set(startDateAnchor, 0);
+
   for (const s of snapshots) {
     if (s.date >= yearStart && typeof s.investments === 'number' && ytdStartValue > 0) {
-      const pct = Math.round(((s.investments - ytdStartValue) / ytdStartValue) * 10000) / 100;
-      recordedInvPoints.set(s.date, pct);
+      const snapMs = new Date(`${s.date}T12:00:00`).getTime();
+      const elapsedRatio = Math.min(1, Math.max(0, (snapMs - yearStartMs) / totalPeriodMs));
+      const contribToDate = usedManualContributions
+        ? netContributions * elapsedRatio
+        : externalFlows.filter((f) => f.date <= s.date).reduce((sum, f) => sum + f.amount, 0);
+      const denom = ytdStartValue + contribToDate * 0.5;
+      if (denom > 0) {
+        const pct = Math.round(((s.investments - ytdStartValue - contribToDate) / denom) * 10000) / 100;
+        recordedInvPoints.set(s.date, pct);
+      }
     }
   }
   recordedInvPoints.set(endDateAnchor, ytdReturnPct);
-
-  // If we have investment transactions YTD and no recorded snapshots, build monthly points
-  if (recordedInvPoints.size <= 2 && ytdStartValue > 0 && !usedManualStart) {
-    const ytdInvTxs = transactions
-      .filter((t) => invIds.has(t.accountId) && t.date >= yearStart)
-      .sort((a, b) => a.date.localeCompare(b.date));
-    let running = ytdStartValue;
-    for (const tx of ytdInvTxs) {
-      running += tx.amount;
-      const pct = Math.round(((running - ytdStartValue) / ytdStartValue) * 10000) / 100;
-      recordedInvPoints.set(tx.date, pct);
-    }
-  }
 
   for (const [d, pct] of recordedInvPoints.entries()) {
     const existing = dateMap.get(d);
@@ -508,6 +538,9 @@ export function computeInvestmentYtdPerformance(
     currentValue,
     ytdStartValue,
     usedManualStart,
+    netContributions,
+    usedManualContributions,
+    totalBalanceChange,
     ytdGainDollar,
     ytdReturnPct,
     series,

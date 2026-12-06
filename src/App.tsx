@@ -529,8 +529,12 @@ export const App: React.FC = () => {
               onUpdateManualAccount={handleUpdateManualAccount}
               onDeleteManualAccount={handleDeleteManualAccount}
               onAddManualSnapshot={handleAddManualSnapshot}
-              onUpdateInvestmentYtdStart={(val) =>
-                setState((prev) => ({ ...prev, investmentYtdStartBalance: val }))
+              onUpdateInvestmentYtdBaseline={(startBalance, contributions) =>
+                setState((prev) => ({
+                  ...prev,
+                  investmentYtdStartBalance: startBalance,
+                  investmentYtdContributions: contributions,
+                }))
               }
             />
           )}

@@ -46,7 +46,10 @@ interface NetWorthViewProps {
   ) => void;
   onDeleteManualAccount: (accountId: string) => void;
   onAddManualSnapshot: (snapshot: NetWorthSnapshot) => void;
-  onUpdateInvestmentYtdStart: (value: number | undefined) => void;
+  onUpdateInvestmentYtdBaseline: (
+    startBalance: number | undefined,
+    contributions: number | undefined
+  ) => void;
 }
 
 export const NetWorthView: React.FC<NetWorthViewProps> = ({
@@ -56,7 +59,7 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
   onUpdateManualAccount,
   onDeleteManualAccount,
   onAddManualSnapshot,
-  onUpdateInvestmentYtdStart,
+  onUpdateInvestmentYtdBaseline,
 }) => {
   const [rangeMonths, setRangeMonths] = useState<3 | 6 | 12>(12);
   const [showAddAccount, setShowAddAccount] = useState(false);
@@ -98,6 +101,9 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
   const [ytdStartInput, setYtdStartInput] = useState(
     state.investmentYtdStartBalance ? String(state.investmentYtdStartBalance) : ''
   );
+  const [ytdContribInput, setYtdContribInput] = useState(
+    state.investmentYtdContributions !== undefined ? String(state.investmentYtdContributions) : ''
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -131,9 +137,17 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
         state.transactions,
         state.snapshots,
         sp500?.series || [],
-        state.investmentYtdStartBalance
+        state.investmentYtdStartBalance,
+        state.investmentYtdContributions
       ),
-    [state.accounts, state.transactions, state.snapshots, sp500, state.investmentYtdStartBalance]
+    [
+      state.accounts,
+      state.transactions,
+      state.snapshots,
+      sp500,
+      state.investmentYtdStartBalance,
+      state.investmentYtdContributions,
+    ]
   );
 
   const relativeToSp500 =
@@ -451,10 +465,9 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
           <div>
             <h3 className="card-title">Investments YTD vs. S&amp;P 500 ({invYtd.year})</h3>
             <p className="card-subtitle">
-              Tracking {invYtd.investmentAccountCount} investment account
-              {invYtd.investmentAccountCount === 1 ? '' : 's'} ({formatCurrency(invYtd.currentValue, true)} current
-              {' · '}Jan 1 baseline {formatCurrency(invYtd.ytdStartValue, true)}
-              {invYtd.usedManualStart ? ' manual' : ' estimated'})
+              Contribution-adjusted return (Modified Dietz) across {invYtd.investmentAccountCount} investment account
+              {invYtd.investmentAccountCount === 1 ? '' : 's'} · Jan 1 {formatCurrency(invYtd.ytdStartValue, true)}
+              {' · '}Net contributions {formatSignedCurrency(invYtd.netContributions)}
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -462,22 +475,42 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  const v = ytdStartInput.trim();
-                  const n = v ? Number(v) : undefined;
-                  onUpdateInvestmentYtdStart(n && Number.isFinite(n) && n > 0 ? n : undefined);
+                  const sv = ytdStartInput.trim();
+                  const cv = ytdContribInput.trim();
+                  const startNum = sv ? Number(sv) : undefined;
+                  const contribNum = cv ? Number(cv) : undefined;
+                  onUpdateInvestmentYtdBaseline(
+                    startNum !== undefined && Number.isFinite(startNum) && startNum > 0
+                      ? startNum
+                      : undefined,
+                    contribNum !== undefined && Number.isFinite(contribNum)
+                      ? contribNum
+                      : undefined
+                  );
                   setEditingYtdStart(false);
                 }}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}
               >
                 <input
                   type="number"
                   step="0.01"
                   className="input num"
-                  style={{ width: 135, padding: '5px 8px' }}
+                  style={{ width: 130, padding: '5px 8px' }}
                   placeholder="Jan 1 value ($)"
+                  title="Jan 1 Investment Value ($)"
                   value={ytdStartInput}
                   onChange={(e) => setYtdStartInput(e.target.value)}
                   autoFocus
+                />
+                <input
+                  type="number"
+                  step="0.01"
+                  className="input num"
+                  style={{ width: 145, padding: '5px 8px' }}
+                  placeholder="YTD net contrib ($)"
+                  title="YTD Net Contributions minus Withdrawals ($)"
+                  value={ytdContribInput}
+                  onChange={(e) => setYtdContribInput(e.target.value)}
                 />
                 <button type="submit" className="btn btn-primary btn-sm">
                   <Check size={13} /> Save
@@ -500,10 +533,15 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
                       ? String(state.investmentYtdStartBalance)
                       : String(Math.round(invYtd.ytdStartValue))
                   );
+                  setYtdContribInput(
+                    state.investmentYtdContributions !== undefined
+                      ? String(state.investmentYtdContributions)
+                      : String(Math.round(invYtd.netContributions))
+                  );
                   setEditingYtdStart(true);
                 }}
               >
-                <Pencil size={12} /> Set Jan 1 Value
+                <Pencil size={12} /> Set Jan 1 &amp; Contributions
               </button>
             )}
           </div>
@@ -511,7 +549,7 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
 
         <div className="kpi-grid" style={{ marginBottom: 16 }}>
           <div className="kpi-card" style={{ background: 'var(--surface-subtle)' }}>
-            <div className="kpi-label">Your Investments YTD</div>
+            <div className="kpi-label">Your Investments YTD (Market Return)</div>
             <div
               className={`kpi-value num ${invYtd.ytdReturnPct >= 0 ? 'text-emerald' : 'text-rose'}`}
             >
@@ -519,7 +557,8 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
               {formatPercent(invYtd.ytdReturnPct)}
             </div>
             <div className="kpi-meta num">
-              {formatSignedCurrency(invYtd.ytdGainDollar)} ({formatCurrency(invYtd.currentValue, true)} total)
+              Market gain {formatSignedCurrency(invYtd.ytdGainDollar)} · Contrib{' '}
+              {formatSignedCurrency(invYtd.netContributions)}
             </div>
           </div>
 

@@ -163,5 +163,6 @@ export interface AppState {
   rules: CategoryRule[];
   snapshots: NetWorthSnapshot[];
   investmentYtdStartBalance?: number;
+  investmentYtdContributions?: number;
   taxConfig: TaxConfig;
 }

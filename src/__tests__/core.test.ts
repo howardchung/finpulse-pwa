@@ -8,6 +8,7 @@ import {
   aggregateByMerchant,
   buildNetWorthSeries,
   computeCurrentNetWorth,
+  computeInvestmentYtdPerformance,
   computeMonthlyCashFlow,
 } from '../lib/analytics';
 import {
@@ -126,6 +127,35 @@ describe('Analytics & Net Worth', () => {
 
     const series = buildNetWorthSeries(demo.accounts, demo.transactions, demo.snapshots, 12, new Date(2026, 11, 5));
     expect(series.length).toBeGreaterThanOrEqual(12);
+  });
+
+  it('computes Modified Dietz contribution-adjusted YTD investment return', () => {
+    const accounts = [
+      {
+        id: 'inv_1',
+        name: 'Brokerage',
+        institution: 'Vanguard',
+        currency: 'USD',
+        balance: 130000,
+        balanceDate: 1796500000,
+        type: 'investment' as const,
+      },
+    ];
+    // Start = $100,000, Contributions = $20,000, End = $130,000
+    // Market gain = $10,000; Modified Dietz avg capital = 100,000 + 0.5*20,000 = 110,000
+    // Return = 10,000 / 110,000 = 9.09%
+    const res = computeInvestmentYtdPerformance(
+      accounts,
+      [],
+      [],
+      [{ date: '2026-01-02', close: 6850, pctReturn: 0 }, { date: '2026-12-04', close: 7300, pctReturn: 6.57 }],
+      100000,
+      20000,
+      new Date(2026, 11, 6)
+    );
+    expect(res.ytdGainDollar).toBe(10000);
+    expect(res.netContributions).toBe(20000);
+    expect(res.ytdReturnPct).toBeCloseTo(9.09, 2);
   });
 });
 
