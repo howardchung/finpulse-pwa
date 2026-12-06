@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -8,7 +8,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Info } from 'lucide-react';
+import { ChevronDown, ChevronRight, Info } from 'lucide-react';
 import type { AppState, FilingStatus, TaxConfig } from '../types';
 import { AVAILABLE_TAX_YEARS, calculateFederalTax, extractYtdTaxMetrics } from '../lib/tax';
 import { formatCurrency, formatPercent } from '../lib/format';
@@ -30,6 +30,7 @@ export const TaxEstimateView: React.FC<TaxEstimateViewProps> = ({
   onUpdateTaxConfig,
 }) => {
   const cfg = state.taxConfig;
+  const [showOrdinaryDetail, setShowOrdinaryDetail] = useState(false);
 
   const ytd = useMemo(
     () => extractYtdTaxMetrics(state.transactions, state.categories, cfg.taxYear),
@@ -350,10 +351,85 @@ export const TaxEstimateView: React.FC<TaxEstimateViewProps> = ({
                   <td><strong>Taxable Income</strong></td>
                   <td className="text-right num"><strong>{formatCurrency(est.taxableIncome)}</strong></td>
                 </tr>
-                <tr>
-                  <td>Federal Ordinary Income Tax</td>
+                <tr
+                  className="clickable"
+                  onClick={() => setShowOrdinaryDetail((v) => !v)}
+                  title="Click to expand bracket-by-bracket calculation"
+                >
+                  <td>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 500 }}>
+                      {showOrdinaryDetail ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                      Federal Ordinary Income Tax
+                      <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 400 }}>
+                        ({showOrdinaryDetail ? 'hide' : 'details'})
+                      </span>
+                    </span>
+                  </td>
                   <td className="text-right num">{formatCurrency(est.ordinaryIncomeTax)}</td>
                 </tr>
+                {showOrdinaryDetail && (
+                  <tr>
+                    <td colSpan={2} style={{ padding: '10px 14px', background: 'var(--surface-subtle)' }}>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 8 }}>
+                        Ordinary taxable income:{' '}
+                        <strong className="num" style={{ color: 'var(--text)' }}>
+                          {formatCurrency(est.ordinaryTaxableIncome)}
+                        </strong>
+                        {est.qualifiedDividends > 0 && (
+                          <span>
+                            {' '}
+                            (Total taxable {formatCurrency(est.taxableIncome)} −{' '}
+                            {formatCurrency(Math.min(est.qualifiedDividends, est.taxableIncome))}{' '}
+                            qualified dividends taxed separately)
+                          </span>
+                        )}
+                      </div>
+                      <table style={{ fontSize: 12 }}>
+                        <thead>
+                          <tr>
+                            <th style={{ padding: '6px 8px' }}>Bracket</th>
+                            <th style={{ padding: '6px 8px' }}>Income Range</th>
+                            <th className="text-right" style={{ padding: '6px 8px' }}>
+                              Taxed Amount
+                            </th>
+                            <th className="text-right" style={{ padding: '6px 8px' }}>
+                              Tax
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {est.brackets
+                            .filter((b) => b.taxableInBracket > 0)
+                            .map((b) => (
+                              <tr key={b.label}>
+                                <td style={{ padding: '6px 8px', fontWeight: 600 }}>{b.label}</td>
+                                <td className="num text-muted" style={{ padding: '6px 8px' }}>
+                                  {formatCurrency(b.min, true)} –{' '}
+                                  {Number.isFinite(b.max) ? formatCurrency(b.max, true) : '∞'}
+                                </td>
+                                <td className="text-right num" style={{ padding: '6px 8px' }}>
+                                  {formatCurrency(b.taxableInBracket)} × {b.label}
+                                </td>
+                                <td
+                                  className="text-right num"
+                                  style={{ padding: '6px 8px', fontWeight: 600 }}
+                                >
+                                  {formatCurrency(b.taxInBracket)}
+                                </td>
+                              </tr>
+                            ))}
+                          {est.ordinaryTaxableIncome === 0 && (
+                            <tr>
+                              <td colSpan={4} className="text-muted" style={{ padding: '6px 8px' }}>
+                                $0 ordinary taxable income after deductions.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </td>
+                  </tr>
+                )}
                 {est.qualifiedDividends > 0 && (
                   <tr>
                     <td>Qualified Dividend Tax (0% / 15% / 20%)</td>
