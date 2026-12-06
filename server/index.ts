@@ -8,6 +8,7 @@ import {
   type BackgroundSyncStatus,
   type PersistedAppState,
 } from './sync.js';
+import { createGitHubStoreFromEnv, type GitHubStore } from './githubStore.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -45,6 +46,7 @@ export interface AppServerOptions {
   dataFile?: string;
   enableBackgroundSync?: boolean;
   syncIntervalHours?: number;
+  githubStore?: GitHubStore | null;
 }
 
 function readPersistedState(dataFile: string): Record<string, unknown> | null {
@@ -308,6 +310,7 @@ export function createAppServer({
   dataFile = DEFAULT_DATA_FILE,
   enableBackgroundSync = true,
   syncIntervalHours = Number(process.env.SIMPLEFIN_SYNC_INTERVAL_HOURS || 24),
+  githubStore = createGitHubStoreFromEnv(fetchImpl),
 }: AppServerOptions = {}): Server {
   const intervalMs = Math.max(1, syncIntervalHours) * 60 * 60 * 1000;
   const syncStatus: BackgroundSyncStatus = {
@@ -398,10 +401,17 @@ export function createAppServer({
       });
     }
 
-    // Read persisted app state from disk
+    // Read persisted app state from disk (or hydrate from private GitHub data repo)
     if (req.method === 'GET' && pathname === '/api/state') {
       try {
-        const state = readPersistedState(dataFile);
+        let state = readPersistedState(dataFile);
+        if (!state && githubStore) {
+          const pulled = await githubStore.pull();
+          if (pulled?.state) {
+            state = pulled.state;
+            writePersistedState(dataFile, state);
+          }
+        }
         if (!state) {
           return sendJson(res, 200, { exists: false, state: null });
         }
@@ -410,6 +420,7 @@ export function createAppServer({
           exists: true,
           state,
           updatedAt: stat.mtimeMs,
+          remoteStore: githubStore ? githubStore.repo : null,
         });
       } catch (err) {
         return sendJson(res, 500, {
@@ -418,7 +429,7 @@ export function createAppServer({
       }
     }
 
-    // Persist app state atomically to disk (0600 permissions)
+    // Persist app state atomically to disk (0600 permissions) + debounced GitHub commit
     if (req.method === 'PUT' && pathname === '/api/state') {
       try {
         const body = await readJsonBody(req, 1024 * 1024 * 10); // up to 10 MB
@@ -435,6 +446,9 @@ export function createAppServer({
           });
         }
         writePersistedState(dataFile, state);
+        if (githubStore) {
+          githubStore.schedulePush(state, 'Update FinPulse state from UI');
+        }
         return sendJson(res, 200, { ok: true, updatedAt: Date.now() });
       } catch (err) {
         return sendJson(res, 400, {
@@ -612,7 +626,17 @@ export function createAppServer({
       clearInterval(schedulerTimer);
       schedulerTimer = null;
     }
+    githubStore?.close();
   });
+
+  // Flush any pending debounced GitHub commit on graceful shutdown (e.g. Dokku redeploy)
+  if (githubStore && process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+    const flushAndExit = () => {
+      void githubStore.flush().finally(() => process.exit(0));
+    };
+    process.once('SIGTERM', flushAndExit);
+    process.once('SIGINT', flushAndExit);
+  }
 
   return server;
 }
