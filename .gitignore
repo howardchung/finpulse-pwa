@@ -6,7 +6,7 @@ dist/
 dist-server/
 
 # Personal financial data & SimpleFIN credentials (NEVER commit!)
-data/
+/data/
 .env
 .env.*
 
