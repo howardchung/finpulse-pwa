@@ -51,6 +51,132 @@ export function isGitHubConfigured(config = loadGitHubConfig()): boolean {
   return Boolean(config.repo && config.branch && config.token);
 }
 
+export interface UrlGitHubParams {
+  token?: string;
+  repo?: string;
+  branch?: string;
+  cleanedSearch: string;
+  cleanedHash: string;
+  found: boolean;
+}
+
+/**
+ * Extracts GitHub token (and optional repo/branch) from URL search or hash params
+ * and returns cleaned search/hash strings with the secret stripped.
+ * Supports:
+ * - ?token=github_pat_... (or ?gh_token=...)
+ * - #/dashboard?owner=Casey&token=github_pat_...
+ * - #token=github_pat_...
+ */
+export function extractGitHubConfigFromUrl(search: string, hash: string): UrlGitHubParams {
+  let token: string | undefined;
+  let repo: string | undefined;
+  let branch: string | undefined;
+  let found = false;
+
+  // 1. Check standard query string (?token=...)
+  const searchParams = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+  const searchToken = (searchParams.get('token') || searchParams.get('gh_token') || '').trim();
+  if (searchToken) {
+    token = searchToken;
+    found = true;
+    searchParams.delete('token');
+    searchParams.delete('gh_token');
+  }
+  const searchRepo = (searchParams.get('repo') || '').trim();
+  if (searchRepo) {
+    repo = searchRepo;
+    searchParams.delete('repo');
+  }
+  const searchBranch = (searchParams.get('branch') || '').trim();
+  if (searchBranch) {
+    branch = searchBranch;
+    searchParams.delete('branch');
+  }
+  const nextSearchStr = searchParams.toString();
+  const cleanedSearch = nextSearchStr ? `?${nextSearchStr}` : '';
+
+  // 2. Check hash params (#/tab?token=... or #token=...)
+  let cleanedHash = hash;
+  if (hash) {
+    const rawHash = hash.replace(/^#/, '');
+    if (rawHash.includes('?')) {
+      const qIdx = rawHash.indexOf('?');
+      const hashPath = rawHash.slice(0, qIdx);
+      const hashParams = new URLSearchParams(rawHash.slice(qIdx + 1));
+      const hashToken = (hashParams.get('token') || hashParams.get('gh_token') || '').trim();
+      if (hashToken) {
+        token = hashToken;
+        found = true;
+        hashParams.delete('token');
+        hashParams.delete('gh_token');
+      }
+      const hashRepo = (hashParams.get('repo') || '').trim();
+      if (hashRepo) {
+        repo = hashRepo;
+        hashParams.delete('repo');
+      }
+      const hashBranch = (hashParams.get('branch') || '').trim();
+      if (hashBranch) {
+        branch = hashBranch;
+        hashParams.delete('branch');
+      }
+      const remaining = hashParams.toString();
+      cleanedHash = hashPath ? `#${hashPath}${remaining ? `?${remaining}` : ''}` : remaining ? `#${remaining}` : '';
+    } else if (/^(token|gh_token)=/.test(rawHash)) {
+      const hashParams = new URLSearchParams(rawHash);
+      const hashToken = (hashParams.get('token') || hashParams.get('gh_token') || '').trim();
+      if (hashToken) {
+        token = hashToken;
+        found = true;
+        hashParams.delete('token');
+        hashParams.delete('gh_token');
+      }
+      const hashRepo = (hashParams.get('repo') || '').trim();
+      if (hashRepo) {
+        repo = hashRepo;
+        hashParams.delete('repo');
+      }
+      const hashBranch = (hashParams.get('branch') || '').trim();
+      if (hashBranch) {
+        branch = hashBranch;
+        hashParams.delete('branch');
+      }
+      const remaining = hashParams.toString();
+      cleanedHash = remaining ? `#${remaining}` : '';
+    }
+  }
+
+  return { token, repo, branch, cleanedSearch, cleanedHash, found };
+}
+
+/**
+ * Reads any GitHub token passed in the URL, saves it to localStorage,
+ * and removes it from the address bar so it doesn't linger in browser history.
+ */
+export function hydrateGitHubConfigFromLocation(): boolean {
+  if (typeof window === 'undefined') return false;
+  const extracted = extractGitHubConfigFromUrl(window.location.search, window.location.hash);
+  if (!extracted.found || !extracted.token) {
+    return false;
+  }
+
+  const current = loadGitHubConfig();
+  saveGitHubConfig({
+    repo: extracted.repo || current.repo,
+    branch: extracted.branch || current.branch,
+    token: extracted.token,
+  });
+
+  const cleanUrl = `${window.location.pathname}${extracted.cleanedSearch}${extracted.cleanedHash}`;
+  try {
+    window.history.replaceState(null, '', cleanUrl);
+  } catch {
+    // Ignore history API restrictions
+  }
+  return true;
+}
+
 function decodeBase64Utf8(b64: string): string {
   const binary = atob(b64.replace(/\n/g, ''));
   const bytes = new Uint8Array(binary.length);

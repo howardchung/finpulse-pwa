@@ -15,6 +15,7 @@ import {
   extractYtdTaxMetrics,
 } from '../lib/tax';
 import { createDemoState } from '../lib/demoData';
+import { extractGitHubConfigFromUrl } from '../lib/githubClient';
 import { buildKingCountyWhereClause } from '../lib/property';
 import {
   buildSimpleFinAccountsRequest,
@@ -455,5 +456,24 @@ describe('GitHub Actions refresh & conflict merge', () => {
     expect(mergedFirst?.categoryId).toBe('travel');
     expect(mergedFirst?.manualCategory).toBe(true);
     expect(merged.rules.some((r) => r.pattern === 'acme')).toBe(true);
+  });
+
+  it('extracts GitHub token from query or hash URL and strips it cleanly', () => {
+    const fromQuery = extractGitHubConfigFromUrl('?token=ghp_abc123&foo=bar', '#/networth?owner=Casey');
+    expect(fromQuery.found).toBe(true);
+    expect(fromQuery.token).toBe('ghp_abc123');
+    expect(fromQuery.cleanedSearch).toBe('?foo=bar');
+    expect(fromQuery.cleanedHash).toBe('#/networth?owner=Casey');
+
+    const fromHashQuery = extractGitHubConfigFromUrl('', '#/transactions?owner=Casey&token=github_pat_xyz&branch=data');
+    expect(fromHashQuery.found).toBe(true);
+    expect(fromHashQuery.token).toBe('github_pat_xyz');
+    expect(fromHashQuery.branch).toBe('data');
+    expect(fromHashQuery.cleanedHash).toBe('#/transactions?owner=Casey');
+
+    const fromBareHash = extractGitHubConfigFromUrl('', '#token=github_pat_bare');
+    expect(fromBareHash.found).toBe(true);
+    expect(fromBareHash.token).toBe('github_pat_bare');
+    expect(fromBareHash.cleanedHash).toBe('');
   });
 });

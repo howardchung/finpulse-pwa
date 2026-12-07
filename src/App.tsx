@@ -29,7 +29,7 @@ import {
   saveServerState,
 } from './lib/storage';
 import { createDemoState } from './lib/demoData';
-import { isGitHubConfigured } from './lib/githubClient';
+import { hydrateGitHubConfigFromLocation, isGitHubConfigured } from './lib/githubClient';
 import { matchCategory } from './lib/categories';
 import { formatRelativeTime } from './lib/format';
 import { DashboardView } from './components/DashboardView';
@@ -89,6 +89,9 @@ interface BeforeInstallPromptEvent extends Event {
 const DEFAULT_OWNERS = ['Howard', 'Casey'];
 
 export const App: React.FC = () => {
+  // Hydrate & strip ?token=... / #token=... from URL before initial data fetches
+  useMemo(() => hydrateGitHubConfigFromLocation(), []);
+
   const [state, setState] = useState<AppState>(() => loadAppState());
   const initialRoute = useMemo(() => parseHash(), []);
   const [tab, setTabState] = useState<TabKey>(initialRoute.tab);
