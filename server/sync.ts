@@ -196,6 +196,10 @@ function matchCategoryServer(
     return 'transfer';
   }
 
+  if (tx.amount > 0 && combined.includes('stripe')) {
+    return 'other_income';
+  }
+
   for (const [kw, catId] of DEFAULT_KEYWORD_RULES) {
     if (combined.includes(kw)) return catId;
   }

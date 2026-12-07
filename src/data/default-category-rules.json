@@ -38,7 +38,7 @@
   { "pattern": "direct deposit", "categoryId": "salary" },
   { "pattern": "gusto", "categoryId": "salary" },
   { "pattern": "adp", "categoryId": "salary" },
-  { "pattern": "stripe payout", "categoryId": "freelance" },
+  { "pattern": "stripe payout", "categoryId": "other_income" },
   { "pattern": "consulting", "categoryId": "freelance" },
   { "pattern": "invoice", "categoryId": "freelance" },
 

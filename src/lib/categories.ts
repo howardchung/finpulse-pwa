@@ -124,6 +124,11 @@ export function matchCategory(
     return 'transfer';
   }
 
+  // Positive inflows from Stripe are Other Income (even if description contains "transfer")
+  if (tx.amount > 0 && combined.includes('stripe')) {
+    return 'other_income';
+  }
+
   for (const rule of allRules) {
     const pat = rule.pattern.trim().toLowerCase();
     if (!pat) continue;
