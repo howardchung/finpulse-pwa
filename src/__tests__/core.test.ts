@@ -617,7 +617,7 @@ describe('Server state persistence API', () => {
       }).then((r) => r.json());
       expect(txRes.count).toBe(1);
       expect(txRes.transactions[0].id).toBe('t_c1');
-      expect(txRes.transactions[0].categoryName).toBe('Dining & Coffee');
+      expect(txRes.transactions[0].categoryName).toBe('Dining & Drinks');
     } finally {
       srv.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });

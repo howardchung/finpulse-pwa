@@ -11,7 +11,7 @@ export const DEFAULT_CATEGORIES: Category[] = [
   // Expenses
   { id: 'housing', name: 'Housing & Rent', kind: 'expense', color: '#6366f1', monthlyBudget: 2400 },
   { id: 'groceries', name: 'Groceries', kind: 'expense', color: '#f59e0b', monthlyBudget: 650 },
-  { id: 'dining', name: 'Dining & Coffee', kind: 'expense', color: '#f97316', monthlyBudget: 400 },
+  { id: 'dining', name: 'Dining & Drinks', kind: 'expense', color: '#f97316', monthlyBudget: 400 },
   { id: 'utilities', name: 'Utilities & Internet', kind: 'expense', color: '#3b82f6', monthlyBudget: 250 },
   { id: 'transport', name: 'Transportation', kind: 'expense', color: '#8b5cf6', monthlyBudget: 300 },
   { id: 'healthcare', name: 'Healthcare', kind: 'expense', color: '#ec4899', monthlyBudget: 200 },
