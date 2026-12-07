@@ -344,27 +344,25 @@ export function mergeSimpleFinPayloadOnServer(
   };
 }
 
-export async function runBackgroundSimpleFinSync({
-  dataFile,
-  buildRequest,
-  fetchImpl = fetch,
-  daysBack = 90,
-}: {
-  dataFile: string;
-  buildRequest: (
-    accessUrl: string,
-    opts: { startDate?: number; pending?: boolean }
-  ) => { url: string; headers: Record<string, string> };
-  fetchImpl?: typeof fetch;
-  daysBack?: number;
-}): Promise<BackgroundSyncResult> {
-  if (!fs.existsSync(dataFile)) {
-    return { skipped: true, reason: 'No persisted state file yet' };
+export interface InMemorySyncResult extends BackgroundSyncResult {
+  nextState?: PersistedAppState;
+}
+
+export async function runSimpleFinSyncOnState(
+  state: PersistedAppState,
+  {
+    buildRequest,
+    fetchImpl = fetch,
+    daysBack = 90,
+  }: {
+    buildRequest: (
+      accessUrl: string,
+      opts: { startDate?: number; pending?: boolean }
+    ) => { url: string; headers: Record<string, string> };
+    fetchImpl?: typeof fetch;
+    daysBack?: number;
   }
-
-  const raw = fs.readFileSync(dataFile, 'utf-8');
-  const state = JSON.parse(raw) as PersistedAppState;
-
+): Promise<InMemorySyncResult> {
   const accessUrl = (process.env.SIMPLEFIN_ACCESS_URL || state.accessUrl || '').trim();
   if (!accessUrl) {
     return { skipped: true, reason: 'No SimpleFIN Access URL configured' };
@@ -394,18 +392,55 @@ export async function runBackgroundSimpleFinSync({
     syncedAt
   );
 
+  return {
+    accountsCount: nextState.accounts.length,
+    transactionsCount: nextState.transactions.length,
+    syncedAt,
+    nextState,
+  };
+}
+
+export async function runBackgroundSimpleFinSync({
+  dataFile,
+  buildRequest,
+  fetchImpl = fetch,
+  daysBack = 90,
+}: {
+  dataFile: string;
+  buildRequest: (
+    accessUrl: string,
+    opts: { startDate?: number; pending?: boolean }
+  ) => { url: string; headers: Record<string, string> };
+  fetchImpl?: typeof fetch;
+  daysBack?: number;
+}): Promise<BackgroundSyncResult> {
+  if (!fs.existsSync(dataFile)) {
+    return { skipped: true, reason: 'No persisted state file yet' };
+  }
+
+  const raw = fs.readFileSync(dataFile, 'utf-8');
+  const state = JSON.parse(raw) as PersistedAppState;
+
+  const result = await runSimpleFinSyncOnState(state, { buildRequest, fetchImpl, daysBack });
+  if (result.skipped || !result.nextState) {
+    return result;
+  }
+
   // Atomic write with 0600 permissions
   const dir = path.dirname(dataFile);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
   const tmpFile = `${dataFile}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(nextState, null, 2), { encoding: 'utf-8', mode: 0o600 });
+  fs.writeFileSync(tmpFile, JSON.stringify(result.nextState, null, 2), {
+    encoding: 'utf-8',
+    mode: 0o600,
+  });
   fs.renameSync(tmpFile, dataFile);
 
   return {
-    accountsCount: nextState.accounts.length,
-    transactionsCount: nextState.transactions.length,
-    syncedAt,
+    accountsCount: result.accountsCount,
+    transactionsCount: result.transactionsCount,
+    syncedAt: result.syncedAt,
   };
 }

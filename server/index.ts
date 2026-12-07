@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  runBackgroundSimpleFinSync,
+  runSimpleFinSyncOnState,
   type BackgroundSyncResult,
   type BackgroundSyncStatus,
   type PersistedAppState,
@@ -337,6 +337,31 @@ export function createAppServer({
   externalApiKey = (process.env.FINPULSE_EXTERNAL_API_KEY || '').trim(),
 }: AppServerOptions = {}): Server {
   const intervalMs = Math.max(1, syncIntervalHours) * 60 * 60 * 1000;
+  const useMemoryWithGitHub = Boolean(githubStore);
+  let memoryState: RevisionedAppState | null = null;
+  let memoryUpdatedAt = 0;
+
+  function getCurrentState(): { state: RevisionedAppState | null; updatedAt: number } {
+    if (useMemoryWithGitHub) {
+      return { state: memoryState, updatedAt: memoryUpdatedAt };
+    }
+    const state = readPersistedState(dataFile) as RevisionedAppState | null;
+    if (!state) return { state: null, updatedAt: 0 };
+    const stat = fs.statSync(dataFile);
+    return { state, updatedAt: stat.mtimeMs };
+  }
+
+  function saveCurrentState(nextState: RevisionedAppState): number {
+    const now = Date.now();
+    if (useMemoryWithGitHub) {
+      memoryState = nextState;
+      memoryUpdatedAt = now;
+      return now;
+    }
+    writePersistedState(dataFile, nextState);
+    return now;
+  }
+
   const syncStatus: BackgroundSyncStatus = {
     enabled: enableBackgroundSync,
     intervalHours: Math.max(1, syncIntervalHours),
@@ -350,7 +375,7 @@ export function createAppServer({
   function computeNextRunAt(): number | null {
     if (!enableBackgroundSync) return null;
     try {
-      const state = readPersistedState(dataFile) as PersistedAppState | null;
+      const { state } = getCurrentState();
       const hasUrl = Boolean(process.env.SIMPLEFIN_ACCESS_URL || state?.accessUrl);
       if (!state || !hasUrl || state.backgroundSyncEnabled === false) return null;
       const base = state.lastSyncedAt || Date.now();
@@ -364,6 +389,9 @@ export function createAppServer({
     if (syncStatus.inProgress) {
       return { skipped: true, reason: 'Sync already in progress' };
     }
+    if (startupHydration) {
+      await startupHydration;
+    }
     if (!force) {
       const next = computeNextRunAt();
       if (!next || Date.now() < next) {
@@ -374,33 +402,50 @@ export function createAppServer({
 
     syncStatus.inProgress = true;
     try {
-      const result = await runBackgroundSimpleFinSync({
-        dataFile,
+      const { state: current } = getCurrentState();
+      if (!current) {
+        syncStatus.lastRunAt = Date.now();
+        syncStatus.lastStatus = 'skipped';
+        return { skipped: true, reason: 'No persisted state yet' };
+      }
+
+      const result = await runSimpleFinSyncOnState(current, {
         buildRequest: buildSimpleFinAccountsRequest,
         fetchImpl,
       });
+
       syncStatus.lastRunAt = Date.now();
       syncStatus.lastStatus = result.skipped ? 'skipped' : 'ok';
       syncStatus.lastError = null;
-      syncStatus.nextRunAt = computeNextRunAt();
-      if (!result.skipped) {
+
+      if (!result.skipped && result.nextState) {
+        const nextRevision =
+          (typeof current.revision === 'number' ? current.revision : 0) + 1;
+        const freshState: RevisionedAppState = {
+          ...result.nextState,
+          revision: nextRevision,
+        };
+        saveCurrentState(freshState);
         console.log(
           `[SimpleFIN] Background daily sync completed (${result.accountsCount} accounts, ${result.transactionsCount} transactions)`
         );
-        const freshState = readPersistedState(dataFile) as RevisionedAppState | null;
-        if (freshState) {
-          freshState.revision = (typeof freshState.revision === 'number' ? freshState.revision : 0) + 1;
-          writePersistedState(dataFile, freshState);
-          if (githubStore) {
-            const dateStamp = new Date().toISOString().slice(0, 10);
-            await githubStore.push(
-              freshState as unknown as Record<string, unknown>,
-              `Daily SimpleFIN sync (${dateStamp})`
-            );
-          }
+        if (githubStore) {
+          const dateStamp = new Date().toISOString().slice(0, 10);
+          await githubStore.push(
+            freshState as unknown as Record<string, unknown>,
+            `Daily SimpleFIN sync (${dateStamp})`
+          );
         }
       }
-      return result;
+
+      syncStatus.nextRunAt = computeNextRunAt();
+      return {
+        skipped: result.skipped,
+        reason: result.reason,
+        accountsCount: result.accountsCount,
+        transactionsCount: result.transactionsCount,
+        syncedAt: result.syncedAt,
+      };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Background sync failed';
       syncStatus.lastRunAt = Date.now();
@@ -414,16 +459,18 @@ export function createAppServer({
     }
   }
 
-  // Hydrate state.json from private GitHub data repo on startup (if local disk is empty)
+  // Hydrate state.json from private GitHub data repo into memory on startup
   let startupHydration: Promise<void> | null = null;
-  if (githubStore && !fs.existsSync(dataFile)) {
+  if (githubStore) {
     startupHydration = (async () => {
       try {
         const pulled = await githubStore.pull();
         if (pulled?.state) {
-          writePersistedState(dataFile, pulled.state);
+          saveCurrentState(pulled.state as unknown as RevisionedAppState);
           syncStatus.nextRunAt = computeNextRunAt();
-          console.log(`[GitHubStore] Hydrated state.json from ${githubStore.repo} on startup`);
+          console.log(
+            `[GitHubStore] Hydrated state.json into memory from ${githubStore.repo} on startup`
+          );
         }
       } catch (err) {
         console.error(
@@ -455,35 +502,37 @@ export function createAppServer({
       return sendJson(res, 200, {
         ok: true,
         service: 'finpulse-simplefin-proxy',
-        dataFile,
+        storageMode: useMemoryWithGitHub ? 'memory+github' : 'disk',
+        remoteStore: githubStore ? githubStore.repo : null,
         timestamp: Date.now(),
       });
     }
 
-    // Read persisted app state from disk (or hydrate from private GitHub data repo)
+    // Read persisted app state (memory+GitHub when GITHUB_DATA_REPO is set, else local disk)
     if (req.method === 'GET' && pathname === '/api/state') {
       try {
         if (startupHydration) {
           await startupHydration;
         }
-        let state = readPersistedState(dataFile);
-        if (!state && githubStore) {
+        const forceRefresh = reqUrl.searchParams.get('refresh') === '1';
+        let { state, updatedAt } = getCurrentState();
+        if (githubStore && (!state || forceRefresh)) {
           const pulled = await githubStore.pull();
           if (pulled?.state) {
-            state = pulled.state;
-            writePersistedState(dataFile, state);
+            state = pulled.state as unknown as RevisionedAppState;
+            updatedAt = saveCurrentState(state);
           }
         }
         if (!state) {
           return sendJson(res, 200, { exists: false, state: null });
         }
-        const stat = fs.statSync(dataFile);
         const revision = typeof state.revision === 'number' ? state.revision : 1;
         return sendJson(res, 200, {
           exists: true,
           state,
           revision,
-          updatedAt: stat.mtimeMs,
+          updatedAt,
+          storageMode: useMemoryWithGitHub ? 'memory+github' : 'disk',
           remoteStore: githubStore ? githubStore.repo : null,
         });
       } catch (err) {
@@ -493,7 +542,7 @@ export function createAppServer({
       }
     }
 
-    // Persist app state atomically to disk (0600 permissions) + smart conflict merge + debounced GitHub commit
+    // Persist app state (memory + debounced GitHub commit, or atomic disk write) + smart conflict merge
     if (req.method === 'PUT' && pathname === '/api/state') {
       try {
         if (startupHydration) {
@@ -516,7 +565,7 @@ export function createAppServer({
           });
         }
 
-        const existing = readPersistedState(dataFile) as RevisionedAppState | null;
+        const { state: existing } = getCurrentState();
         const existingRevision =
           existing && typeof existing.revision === 'number'
             ? existing.revision
@@ -538,7 +587,7 @@ export function createAppServer({
         const nextRevision = existingRevision + 1;
         finalState = { ...finalState, revision: nextRevision };
 
-        writePersistedState(dataFile, finalState);
+        const updatedAt = saveCurrentState(finalState);
         if (githubStore) {
           githubStore.schedulePush(
             finalState as unknown as Record<string, unknown>,
@@ -549,7 +598,7 @@ export function createAppServer({
           ok: true,
           merged,
           revision: nextRevision,
-          updatedAt: Date.now(),
+          updatedAt,
           ...(merged ? { state: finalState } : {}),
         });
       } catch (err) {
@@ -683,12 +732,12 @@ export function createAppServer({
         if (startupHydration) {
           await startupHydration;
         }
-        let state = readPersistedState(dataFile) as RevisionedAppState | null;
+        let { state } = getCurrentState();
         if (!state && githubStore) {
           const pulled = await githubStore.pull();
           if (pulled?.state) {
             state = pulled.state as unknown as RevisionedAppState;
-            writePersistedState(dataFile, state);
+            saveCurrentState(state);
           }
         }
         if (!state) {

@@ -623,4 +623,61 @@ describe('Server state persistence API', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('operates purely in memory with GitHub store without writing state.json to disk', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'finpulse-memgh-'));
+    const dataFile = path.join(tmpDir, 'should-not-exist.json');
+
+    let remoteState: Record<string, unknown> | null = createDemoState() as unknown as Record<string, unknown>;
+    let pushCount = 0;
+
+    const mockGitHubStore = {
+      enabled: true,
+      repo: 'howardchung/finpulse-data',
+      pull: async () => (remoteState ? { state: remoteState, sha: 'sha-1' } : null),
+      push: async (s: Record<string, unknown>) => {
+        remoteState = s;
+        pushCount++;
+      },
+      schedulePush: (s: Record<string, unknown>) => {
+        remoteState = s;
+        pushCount++;
+      },
+      flush: async () => {},
+      close: () => {},
+    };
+
+    const srv = createAppServer({
+      dataFile,
+      enableBackgroundSync: false,
+      githubStore: mockGitHubStore,
+    });
+
+    await new Promise<void>((resolve) => srv.listen(0, resolve));
+    const addr = srv.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    const base = `http://127.0.0.1:${port}`;
+
+    try {
+      const health = await fetch(`${base}/api/health`).then((r) => r.json());
+      expect(health.storageMode).toBe('memory+github');
+
+      const loaded = await fetch(`${base}/api/state`).then((r) => r.json());
+      expect(loaded.exists).toBe(true);
+      expect(loaded.storageMode).toBe('memory+github');
+
+      // PUT updates memory + triggers GitHub push, never touches disk
+      const putRes = await fetch(`${base}/api/state`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ state: loaded.state, baseRevision: loaded.revision }),
+      }).then((r) => r.json());
+      expect(putRes.ok).toBe(true);
+      expect(pushCount).toBe(1);
+      expect(fs.existsSync(dataFile)).toBe(false);
+    } finally {
+      srv.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
