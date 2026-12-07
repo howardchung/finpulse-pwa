@@ -76,7 +76,7 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
-const DEFAULT_OWNERS = ['Howard', 'Casey', 'Joint'];
+const DEFAULT_OWNERS = ['Howard', 'Casey'];
 
 export const App: React.FC = () => {
   const [state, setState] = useState<AppState>(() => loadAppState());
