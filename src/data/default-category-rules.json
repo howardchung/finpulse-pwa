@@ -279,6 +279,7 @@
   { "pattern": "tortuga", "categoryId": "shopping" },
 
   { "pattern": "cvs", "categoryId": "healthcare" },
+  { "pattern": "recoop spa", "categoryId": "healthcare" },
   { "pattern": "laboratory corporation", "categoryId": "healthcare" },
   { "pattern": "walgreens", "categoryId": "healthcare" },
   { "pattern": "kaiser", "categoryId": "healthcare" },
