@@ -151,8 +151,8 @@ export function extractGitHubConfigFromUrl(search: string, hash: string): UrlGit
 }
 
 /**
- * Reads any GitHub token passed in the URL, saves it to localStorage,
- * and removes it from the address bar so it doesn't linger in browser history.
+ * Reads any GitHub token passed in the URL and saves it to localStorage,
+ * leaving the URL intact.
  */
 export function hydrateGitHubConfigFromLocation(): boolean {
   if (typeof window === 'undefined') return false;
@@ -168,12 +168,6 @@ export function hydrateGitHubConfigFromLocation(): boolean {
     token: extracted.token,
   });
 
-  const cleanUrl = `${window.location.pathname}${extracted.cleanedSearch}${extracted.cleanedHash}`;
-  try {
-    window.history.replaceState(null, '', cleanUrl);
-  } catch {
-    // Ignore history API restrictions
-  }
   return true;
 }
 

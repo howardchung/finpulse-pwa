@@ -75,10 +75,19 @@ function parseHash(): { tab: TabKey; owner: string } {
 }
 
 function buildHash(tab: TabKey, owner: string): string {
-  if (!owner || owner === 'Howard') {
-    return `#/${tab}`;
+  const existingHash = window.location.hash.replace(/^#\/?/, '');
+  const existingQuery = existingHash.includes('?') ? existingHash.split('?')[1] : '';
+  const existingParams = new URLSearchParams(existingQuery);
+  const params = new URLSearchParams();
+  if (owner && owner !== 'Howard') {
+    params.set('owner', owner);
   }
-  return `#/${tab}?owner=${encodeURIComponent(owner)}`;
+  for (const key of ['token', 'gh_token', 'repo', 'branch']) {
+    const val = existingParams.get(key);
+    if (val) params.set(key, val);
+  }
+  const qs = params.toString();
+  return qs ? `#/${tab}?${qs}` : `#/${tab}`;
 }
 
 interface BeforeInstallPromptEvent extends Event {
@@ -89,7 +98,7 @@ interface BeforeInstallPromptEvent extends Event {
 const DEFAULT_OWNERS = ['Howard', 'Casey'];
 
 export const App: React.FC = () => {
-  // Hydrate & strip ?token=... / #token=... from URL before initial data fetches
+  // Hydrate ?token=... / #token=... from URL before initial data fetches
   useMemo(() => hydrateGitHubConfigFromLocation(), []);
 
   const [state, setState] = useState<AppState>(() => loadAppState());
