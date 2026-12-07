@@ -141,6 +141,31 @@ export const App: React.FC = () => {
   const hydratedFromServerRef = useRef(false);
   const skipNextServerSaveRef = useRef(false);
   const serverRevisionRef = useRef<number | undefined>(undefined);
+  const pendingSaveRef = useRef<AppState | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+
+  const flushPendingSave = async () => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const toSave = pendingSaveRef.current;
+    if (!toSave || !navigator.onLine) return;
+    pendingSaveRef.current = null;
+    try {
+      const res = await saveServerState(toSave, serverRevisionRef.current);
+      serverRevisionRef.current = res.revision;
+      if (res.merged && res.state) {
+        skipNextServerSaveRef.current = true;
+        setState(res.state);
+        saveAppState(res.state);
+      }
+      setServerSyncStatus('saved');
+    } catch {
+      pendingSaveRef.current = toSave;
+      setServerSyncStatus('offline');
+    }
+  };
 
   // Hydrate from server on startup (server is source of truth; migrate local state if server is empty)
   useEffect(() => {
@@ -175,10 +200,16 @@ export const App: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Auto-refresh from server when returning to an already-open tab
+  // Flush pending edits when hiding/leaving the tab; auto-refresh when returning
   useEffect(() => {
-    const onVisible = async () => {
-      if (document.visibilityState !== 'visible' || !navigator.onLine) return;
+    const onVisibility = async () => {
+      if (document.visibilityState === 'hidden') {
+        void flushPendingSave();
+        return;
+      }
+      if (document.visibilityState !== 'visible' || !navigator.onLine || pendingSaveRef.current) {
+        return;
+      }
       try {
         const res = await fetchServerState();
         if (
@@ -197,11 +228,19 @@ export const App: React.FC = () => {
         // Ignore offline/network errors on tab focus
       }
     };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
+    const onPageHide = () => {
+      void flushPendingSave();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Persist state to localStorage (offline cache) + debounced sync to local server (with smart merge on conflict)
+  // Persist state to localStorage immediately + 10s debounced commit to GitHub data branch
   useEffect(() => {
     saveAppState(state);
 
@@ -211,27 +250,27 @@ export const App: React.FC = () => {
       return;
     }
     if (isOffline) {
+      pendingSaveRef.current = state;
       setServerSyncStatus('offline');
       return;
     }
 
+    pendingSaveRef.current = state;
     setServerSyncStatus('saving');
-    const timer = window.setTimeout(async () => {
-      try {
-        const res = await saveServerState(state, serverRevisionRef.current);
-        serverRevisionRef.current = res.revision;
-        if (res.merged && res.state) {
-          skipNextServerSaveRef.current = true;
-          setState(res.state);
-          saveAppState(res.state);
-        }
-        setServerSyncStatus('saved');
-      } catch {
-        setServerSyncStatus('offline');
-      }
-    }, 400);
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(() => {
+      void flushPendingSave();
+    }, 10_000);
 
-    return () => window.clearTimeout(timer);
+    return () => {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state, isOffline]);
 
   // Online / offline listeners
