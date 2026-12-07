@@ -191,14 +191,16 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
   return (
     <>
       {rulePrompt && (
-        <div className="banner banner-info">
+        <div className="banner banner-info floating-toast" role="status">
           <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Sparkles size={15} />
-            Apply <strong>{rulePrompt.categoryName}</strong> to all{' '}
-            <strong>{rulePrompt.matchingCount}</strong> other transactions from{' '}
-            <strong>{rulePrompt.merchant}</strong> and save as an auto-rule?
+            <Sparkles size={15} style={{ flexShrink: 0 }} />
+            <span>
+              Apply <strong>{rulePrompt.categoryName}</strong> to all{' '}
+              <strong>{rulePrompt.matchingCount}</strong> other transactions from{' '}
+              <strong>{rulePrompt.merchant}</strong> and save as an auto-rule?
+            </span>
           </span>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
             <button
               className="btn btn-primary btn-sm"
               onClick={() => {
@@ -206,7 +208,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                 setRulePrompt(null);
               }}
             >
-              Apply to All & Save Rule
+              Apply to All &amp; Save Rule
             </button>
             <button className="btn btn-sm" onClick={() => setRulePrompt(null)}>
               Just This One
