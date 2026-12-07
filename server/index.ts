@@ -48,6 +48,7 @@ export interface AppServerOptions {
   enableBackgroundSync?: boolean;
   syncIntervalHours?: number;
   githubStore?: GitHubStore | null;
+  externalApiKey?: string;
 }
 
 function readPersistedState(dataFile: string): Record<string, unknown> | null {
@@ -80,11 +81,17 @@ const MIME_TYPES: Record<string, string> = {
   '.woff2': 'font/woff2',
 };
 
-function sendJson(res: ServerResponse, status: number, data: unknown): void {
+function sendJson(
+  res: ServerResponse,
+  status: number,
+  data: unknown,
+  extraHeaders: Record<string, string> = {}
+): void {
   const body = JSON.stringify(data);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
+    ...extraHeaders,
   });
   res.end(body);
 }
@@ -327,6 +334,7 @@ export function createAppServer({
   enableBackgroundSync = true,
   syncIntervalHours = Number(process.env.SIMPLEFIN_SYNC_INTERVAL_HOURS || 24),
   githubStore = createGitHubStoreFromEnv(fetchImpl),
+  externalApiKey = (process.env.FINPULSE_EXTERNAL_API_KEY || '').trim(),
 }: AppServerOptions = {}): Server {
   const intervalMs = Math.max(1, syncIntervalHours) * 60 * 60 * 1000;
   const syncStatus: BackgroundSyncStatus = {
@@ -636,6 +644,187 @@ export function createAppServer({
         return sendJson(res, 502, { ...result, status: syncStatus });
       }
       return sendJson(res, 200, { ...result, status: syncStatus });
+    }
+
+    // External read-only API for listing a specific owner's balances & transactions:
+    //   GET /api/owners/:owner
+    //   GET /api/owners/:owner/balances
+    //   GET /api/owners/:owner/transactions
+    const ownerMatch = pathname.match(/^\/api\/owners\/([^/]+?)(?:\/(balances|transactions))?\/?$/);
+    if (ownerMatch) {
+      const corsHeaders = {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, OPTIONS',
+        'Access-Control-Allow-Headers': 'Authorization, X-API-Key, Content-Type',
+      };
+
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, corsHeaders);
+        res.end();
+        return;
+      }
+
+      if (req.method !== 'GET') {
+        return sendJson(res, 405, { error: 'Method not allowed' }, corsHeaders);
+      }
+
+      // Optional API key guard when FINPULSE_EXTERNAL_API_KEY is configured
+      if (externalApiKey) {
+        const authHeader = String(req.headers.authorization || '');
+        const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+        const headerKey = String(req.headers['x-api-key'] || '').trim();
+        const queryKey = (reqUrl.searchParams.get('apiKey') || '').trim();
+        if (bearer !== externalApiKey && headerKey !== externalApiKey && queryKey !== externalApiKey) {
+          return sendJson(res, 401, { error: 'Unauthorized: invalid or missing API key' }, corsHeaders);
+        }
+      }
+
+      try {
+        if (startupHydration) {
+          await startupHydration;
+        }
+        let state = readPersistedState(dataFile) as RevisionedAppState | null;
+        if (!state && githubStore) {
+          const pulled = await githubStore.pull();
+          if (pulled?.state) {
+            state = pulled.state as unknown as RevisionedAppState;
+            writePersistedState(dataFile, state);
+          }
+        }
+        if (!state) {
+          return sendJson(res, 404, { error: 'No persisted state available yet' }, corsHeaders);
+        }
+
+        const requestedOwner = decodeURIComponent(ownerMatch[1]).trim();
+        const subResource = ownerMatch[2] || 'all';
+        const ownerLower = requestedOwner.toLowerCase();
+
+        const ownerAccounts = (state.accounts || []).filter(
+          (a) => (a.owner || 'Howard').trim().toLowerCase() === ownerLower
+        );
+        const ownerAccountIds = new Set(ownerAccounts.map((a) => a.id));
+
+        let assets = 0;
+        let liabilities = 0;
+        for (const acc of ownerAccounts) {
+          const isLiab = acc.type === 'credit' || acc.type === 'loan' || acc.balance < 0;
+          if (isLiab) liabilities += Math.abs(acc.balance);
+          else assets += acc.balance;
+        }
+        const summary = {
+          accountCount: ownerAccounts.length,
+          assets: Math.round(assets * 100) / 100,
+          liabilities: Math.round(liabilities * 100) / 100,
+          netWorth: Math.round((assets - liabilities) * 100) / 100,
+        };
+
+        const accountsDto = ownerAccounts.map((a) => ({
+          id: a.id,
+          name: a.name,
+          institution: a.institution,
+          type: a.type,
+          currency: a.currency,
+          balance: a.balance,
+          availableBalance: a.availableBalance,
+          balanceDate: a.balanceDate,
+          owner: a.owner || 'Howard',
+        }));
+
+        if (subResource === 'balances') {
+          return sendJson(
+            res,
+            200,
+            {
+              owner: requestedOwner,
+              lastSyncedAt: state.lastSyncedAt ?? null,
+              summary,
+              accounts: accountsDto,
+            },
+            corsHeaders
+          );
+        }
+
+        const catMap = new Map(
+          (state.categories || []).map((c) => [
+            String(c.id || ''),
+            { name: String(c.name || c.id || ''), kind: String(c.kind || 'expense') },
+          ])
+        );
+
+        const startDate = reqUrl.searchParams.get('startDate') || '';
+        const endDate = reqUrl.searchParams.get('endDate') || '';
+        const categoryFilter = reqUrl.searchParams.get('category') || '';
+        const accountFilter = reqUrl.searchParams.get('accountId') || '';
+        const limitParam = reqUrl.searchParams.get('limit');
+        const limit = limitParam ? Math.max(1, Math.min(5000, Number(limitParam))) : null;
+
+        let ownerTxs = (state.transactions || [])
+          .filter((t) => ownerAccountIds.has(t.accountId))
+          .filter((t) => (!startDate || t.date >= startDate) && (!endDate || t.date <= endDate))
+          .filter((t) => !categoryFilter || t.categoryId === categoryFilter)
+          .filter((t) => !accountFilter || t.accountId === accountFilter)
+          .sort((a, b) => b.timestamp - a.timestamp)
+          .map((t) => {
+            const cat = catMap.get(t.categoryId);
+            return {
+              id: t.id,
+              accountId: t.accountId,
+              accountName: t.accountName,
+              date: t.date,
+              timestamp: t.timestamp,
+              amount: t.amount,
+              merchant: t.merchant,
+              description: t.description,
+              payee: t.payee,
+              pending: t.pending,
+              categoryId: t.categoryId,
+              categoryName: cat?.name || t.categoryId,
+              categoryKind: cat?.kind || 'expense',
+            };
+          });
+
+        const totalTransactions = ownerTxs.length;
+        if (limit && Number.isFinite(limit)) {
+          ownerTxs = ownerTxs.slice(0, limit);
+        }
+
+        if (subResource === 'transactions') {
+          return sendJson(
+            res,
+            200,
+            {
+              owner: requestedOwner,
+              lastSyncedAt: state.lastSyncedAt ?? null,
+              count: ownerTxs.length,
+              totalCount: totalTransactions,
+              transactions: ownerTxs,
+            },
+            corsHeaders
+          );
+        }
+
+        const includeTransactions = reqUrl.searchParams.get('includeTransactions') !== 'false';
+        return sendJson(
+          res,
+          200,
+          {
+            owner: requestedOwner,
+            lastSyncedAt: state.lastSyncedAt ?? null,
+            summary,
+            accounts: accountsDto,
+            transactionCount: totalTransactions,
+            ...(includeTransactions ? { transactions: ownerTxs } : {}),
+          },
+          corsHeaders
+        );
+      } catch (err) {
+        return sendJson(
+          res,
+          500,
+          { error: err instanceof Error ? err.message : 'Failed to load owner data' },
+          corsHeaders
+        );
+      }
     }
 
     // Fetch S&P 500 (^GSPC) YTD performance (cached 1 hour in memory)

@@ -558,4 +558,69 @@ describe('Server state persistence API', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('serves owner-scoped balances and transactions via /api/owners/:owner with optional API key', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'finpulse-owner-api-'));
+    const dataFile = path.join(tmpDir, 'state.json');
+    const srv = createAppServer({
+      dataFile,
+      enableBackgroundSync: false,
+      externalApiKey: 'secret-test-key',
+    });
+
+    await new Promise<void>((resolve) => srv.listen(0, resolve));
+    const addr = srv.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    const base = `http://127.0.0.1:${port}`;
+
+    try {
+      const demo = createDemoState();
+      const seeded = {
+        ...demo,
+        accounts: [
+          { ...demo.accounts[0], id: 'acc_howard', name: 'Howard Checking', balance: 5000, owner: 'Howard' },
+          { ...demo.accounts[1], id: 'acc_casey_chk', name: 'Casey Checking', balance: 3200, owner: 'Casey' },
+          { ...demo.accounts[3], id: 'acc_casey_cc', name: 'Casey Card', balance: -450, type: 'credit' as const, owner: 'Casey' },
+        ],
+        transactions: [
+          { ...demo.transactions[0], id: 't_h', accountId: 'acc_howard', accountName: 'Howard Checking', amount: -50 },
+          { ...demo.transactions[1], id: 't_c1', accountId: 'acc_casey_chk', accountName: 'Casey Checking', date: '2026-12-05', amount: -25, categoryId: 'dining' },
+          { ...demo.transactions[2], id: 't_c2', accountId: 'acc_casey_cc', accountName: 'Casey Card', date: '2026-11-10', amount: -80, categoryId: 'groceries' },
+        ],
+      };
+
+      await fetch(`${base}/api/state`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ state: seeded }),
+      });
+
+      // Missing API key -> 401
+      const unauth = await fetch(`${base}/api/owners/Casey`);
+      expect(unauth.status).toBe(401);
+
+      // Valid Bearer key -> returns ONLY Casey's accounts & transactions
+      const res = await fetch(`${base}/api/owners/Casey`, {
+        headers: { Authorization: 'Bearer secret-test-key' },
+      }).then((r) => r.json());
+
+      expect(res.summary.accountCount).toBe(2);
+      expect(res.summary.assets).toBe(3200);
+      expect(res.summary.liabilities).toBe(450);
+      expect(res.summary.netWorth).toBe(2750);
+      expect(res.transactions).toHaveLength(2);
+      expect(res.transactions.every((t: { id: string }) => t.id !== 't_h')).toBe(true);
+
+      // Date filter on /transactions sub-route
+      const txRes = await fetch(`${base}/api/owners/casey/transactions?startDate=2026-12-01`, {
+        headers: { 'X-API-Key': 'secret-test-key' },
+      }).then((r) => r.json());
+      expect(txRes.count).toBe(1);
+      expect(txRes.transactions[0].id).toBe('t_c1');
+      expect(txRes.transactions[0].categoryName).toBe('Dining & Coffee');
+    } finally {
+      srv.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
