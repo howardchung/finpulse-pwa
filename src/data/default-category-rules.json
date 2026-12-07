@@ -326,5 +326,6 @@
 
   { "pattern": "red cross", "categoryId": "charity" },
   { "pattern": "food bank", "categoryId": "charity" },
-  { "pattern": "irs usataxpymt", "categoryId": "taxes_paid" }
+  { "pattern": "irs usataxpymt", "categoryId": "taxes_paid" },
+  { "pattern": "irs tax payment", "categoryId": "taxes_paid" }
 ]
