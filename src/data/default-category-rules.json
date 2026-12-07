@@ -245,6 +245,7 @@
   { "pattern": "google cloud", "categoryId": "business_exp" },
   { "pattern": "google services", "categoryId": "business_exp" },
   { "pattern": "simplepractice", "categoryId": "business_exp" },
+  { "pattern": "quickbooks", "categoryId": "business_exp" },
   { "pattern": "backblaze", "categoryId": "business_exp" },
   { "pattern": "scaleway", "categoryId": "business_exp" },
   { "pattern": "hetzner", "categoryId": "business_exp" },
