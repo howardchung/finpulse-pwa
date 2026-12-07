@@ -6,6 +6,9 @@ on:
     - cron: '0 8 * * *'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   refresh:
     runs-on: ubuntu-latest
@@ -22,13 +25,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build server
-        run: npm run build:server
+      - name: Build refresh scripts
+        run: npm run build:scripts
 
       - name: Run SimpleFIN & S&P 500 refresh
         env:
-          GITHUB_DATA_REPO: ${{ secrets.FINPULSE_DATA_REPO }}
-          GITHUB_DATA_TOKEN: ${{ secrets.FINPULSE_DATA_TOKEN }}
+          GITHUB_DATA_REPO: ${{ github.repository }}
+          GITHUB_DATA_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_DATA_BRANCH: data
           SIMPLEFIN_ACCESS_URL: ${{ secrets.SIMPLEFIN_ACCESS_URL }}
-          FINPULSE_URL: ${{ secrets.FINPULSE_URL }}
-        run: node dist-server/run-refresh.js
+        run: node dist-scripts/run-refresh.js

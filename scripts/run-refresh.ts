@@ -1,19 +1,17 @@
 import { createGitHubStore } from './githubStore.js';
-import { buildSimpleFinAccountsRequest } from './index.js';
 import { fetchSp500Ytd } from './market.js';
-import { runSimpleFinSyncOnState } from './sync.js';
+import { buildSimpleFinAccountsRequest, runSimpleFinSyncOnState } from './sync.js';
 import type { RevisionedAppState } from './merge.js';
 
 /**
  * Daily GitHub Actions refresh runner:
- * 1. Pulls state.json from GITHUB_DATA_REPO, syncs SimpleFIN, bumps revision, and pushes back.
- * 2. Fetches S&P 500 (^GSPC) YTD data and commits sp500-ytd.json to GITHUB_DATA_REPO.
- * 3. Optionally notifies FINPULSE_URL (/api/state?refresh=1) so Dokku updates its in-memory copy.
+ * 1. Pulls state.json from the `data` branch of GITHUB_DATA_REPO, syncs SimpleFIN, bumps revision, and pushes back.
+ * 2. Fetches S&P 500 (^GSPC) YTD data and commits sp500-ytd.json to the `data` branch.
  */
 async function main(): Promise<void> {
   const repo = (process.env.GITHUB_DATA_REPO || '').trim();
   const token = (process.env.GITHUB_DATA_TOKEN || '').trim();
-  const branch = (process.env.GITHUB_DATA_BRANCH || 'main').trim();
+  const branch = (process.env.GITHUB_DATA_BRANCH || 'data').trim();
   if (!repo || !token) {
     throw new Error('GITHUB_DATA_REPO and GITHUB_DATA_TOKEN environment variables are required.');
   }
@@ -22,11 +20,11 @@ async function main(): Promise<void> {
 
   // 1. SimpleFIN refresh
   const stateStore = createGitHubStore({ repo, token, filePath: 'state.json', branch });
-  console.log(`[Refresh] Pulling state.json from ${repo}...`);
+  console.log(`[Refresh] Pulling state.json from ${repo}@${branch}...`);
   const pulled = await stateStore.pull();
 
   if (!pulled?.state) {
-    console.log('[Refresh] No state.json found in data repo yet; skipping SimpleFIN sync.');
+    console.log('[Refresh] No state.json found on data branch yet; skipping SimpleFIN sync.');
   } else {
     const state = pulled.state as unknown as RevisionedAppState;
     const daysBack = Number(process.env.SIMPLEFIN_SYNC_DAYS || 90);
@@ -65,20 +63,6 @@ async function main(): Promise<void> {
   console.log(
     `[Refresh] sp500-ytd.json updated (^GSPC ${sp500.basePrice} -> ${sp500.currentPrice}, ${sp500.ytdReturnPct >= 0 ? '+' : ''}${sp500.ytdReturnPct}%)`
   );
-
-  // 3. Optionally notify running Dokku app to refresh its in-memory copy
-  const appUrl = (process.env.FINPULSE_URL || '').trim().replace(/\/+$/, '');
-  if (appUrl) {
-    try {
-      const res = await fetch(`${appUrl}/api/state?refresh=1`, { method: 'GET' });
-      console.log(`[Refresh] Notified ${appUrl}/api/state?refresh=1 (HTTP ${res.status})`);
-    } catch (err) {
-      console.warn(
-        `[Refresh] Could not notify ${appUrl}:`,
-        err instanceof Error ? err.message : err
-      );
-    }
-  }
 }
 
 main().catch((err) => {

@@ -35,6 +35,7 @@ import {
   lookupKingCountyProperty,
   type KingCountyPropertyResult,
 } from '../lib/property';
+import { fetchSp500YtdFromGitHub } from '../lib/storage';
 
 interface NetWorthViewProps {
   state: AppState;
@@ -119,8 +120,12 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
 
   useEffect(() => {
     let cancelled = false;
-    fetch('/api/market/sp500-ytd')
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+    fetchSp500YtdFromGitHub<{
+      basePrice: number;
+      currentPrice: number;
+      ytdReturnPct: number;
+      series: Sp500Point[];
+    }>()
       .then((d) => {
         if (!cancelled) {
           setSp500(d);
@@ -138,7 +143,7 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [state.lastSyncedAt]);
 
   const nw = useMemo(() => computeCurrentNetWorth(state.accounts), [state.accounts]);
 

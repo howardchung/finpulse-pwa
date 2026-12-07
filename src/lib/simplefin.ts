@@ -9,45 +9,6 @@ import type {
 import { matchCategory, normalizeMerchant } from './categories';
 import { computeCurrentNetWorth } from './analytics';
 
-export async function claimSimpleFinToken(setupToken: string): Promise<string> {
-  const res = await fetch('/api/simplefin/claim', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ setupToken }),
-  });
-
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || `Failed to claim token (HTTP ${res.status})`);
-  }
-  if (!data.accessUrl) {
-    throw new Error('SimpleFIN did not return an Access URL');
-  }
-  return data.accessUrl;
-}
-
-export async function syncSimpleFinAccounts(
-  accessUrl: string,
-  options: { startDate?: number; endDate?: number; pending?: boolean } = {}
-): Promise<SimpleFinSyncResponse> {
-  const res = await fetch('/api/simplefin/sync', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      accessUrl,
-      startDate: options.startDate,
-      endDate: options.endDate,
-      pending: options.pending ?? true,
-    }),
-  });
-
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || `SimpleFIN sync failed (HTTP ${res.status})`);
-  }
-  return data as SimpleFinSyncResponse;
-}
-
 export function inferAccountType(sfAccount: SimpleFinAccount): AccountType {
   const name = `${sfAccount.name || ''} ${sfAccount.org?.name || ''}`.toLowerCase();
   const bal = Number(sfAccount.balance || 0);

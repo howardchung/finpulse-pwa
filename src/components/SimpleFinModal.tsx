@@ -1,88 +1,99 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
   Download,
   ExternalLink,
   KeyRound,
+  Play,
   RefreshCw,
   Trash2,
   X,
 } from 'lucide-react';
 import type { AppState } from '../types';
-import { claimSimpleFinToken, syncSimpleFinAccounts } from '../lib/simplefin';
+import {
+  DEFAULT_GITHUB_BRANCH,
+  DEFAULT_GITHUB_REPO,
+  loadGitHubConfig,
+  saveGitHubConfig,
+  triggerGitHubRefreshWorkflow,
+} from '../lib/githubClient';
 import { formatRelativeTime } from '../lib/format';
 import { exportStateAsJson } from '../lib/storage';
 
 interface SimpleFinModalProps {
   state: AppState;
   onClose: () => void;
-  onSyncSuccess: (payload: Awaited<ReturnType<typeof syncSimpleFinAccounts>>, accessUrl: string) => void;
-  onToggleBackgroundSync: (enabled: boolean) => void;
-  onDisconnect: () => void;
+  onPullFromGitHub: () => Promise<void>;
   onLoadDemo: () => void;
 }
 
 export const SimpleFinModal: React.FC<SimpleFinModalProps> = ({
   state,
   onClose,
-  onSyncSuccess,
-  onToggleBackgroundSync,
-  onDisconnect,
+  onPullFromGitHub,
   onLoadDemo,
 }) => {
-  const [mode, setMode] = useState<'token' | 'url'>(state.accessUrl ? 'url' : 'token');
-  const [setupToken, setSetupToken] = useState('');
-  const [accessUrl, setAccessUrl] = useState(state.accessUrl || '');
-  const [daysBack, setDaysBack] = useState(90);
+  const initial = loadGitHubConfig();
+  const [repo, setRepo] = useState(initial.repo);
+  const [branch, setBranch] = useState(initial.branch);
+  const [token, setToken] = useState(initial.token);
   const [loading, setLoading] = useState(false);
+  const [triggering, setTriggering] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
-  const [nextRunAt, setNextRunAt] = useState<number | null>(null);
 
-  useEffect(() => {
-    fetch('/api/simplefin/schedule')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (d && typeof d.nextRunAt === 'number') {
-          setNextRunAt(d.nextRunAt);
-        } else {
-          setNextRunAt(null);
-        }
-      })
-      .catch(() => {});
-  }, [state.accessUrl, state.backgroundSyncEnabled, state.lastSyncedAt]);
-
-  const handleConnectAndSync = async (e: React.FormEvent) => {
+  const handleSaveAndPull = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setSuccessMsg(null);
+    if (!token.trim()) {
+      setError('Please paste a GitHub Personal Access Token with Contents (Read & Write) on this repo.');
+      return;
+    }
+
     setLoading(true);
-
     try {
-      let resolvedUrl = accessUrl.trim();
-      if (mode === 'token') {
-        if (!setupToken.trim()) {
-          throw new Error('Please paste your SimpleFIN Setup Token.');
-        }
-        resolvedUrl = await claimSimpleFinToken(setupToken.trim());
-        setAccessUrl(resolvedUrl);
-      } else if (!resolvedUrl) {
-        throw new Error('Please enter your SimpleFIN Access URL.');
-      }
-
-      const startDate = Math.floor(Date.now() / 1000) - daysBack * 86400;
-      const payload = await syncSimpleFinAccounts(resolvedUrl, { startDate, pending: true });
-      onSyncSuccess(payload, resolvedUrl);
-      setSetupToken('');
-      setSuccessMsg(
-        `Synced ${payload.accounts.length} account${payload.accounts.length === 1 ? '' : 's'} successfully!`
-      );
+      saveGitHubConfig({
+        repo: repo.trim() || DEFAULT_GITHUB_REPO,
+        branch: branch.trim() || DEFAULT_GITHUB_BRANCH,
+        token: token.trim(),
+      });
+      await onPullFromGitHub();
+      setSuccessMsg('Connected to GitHub and pulled the latest data!');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'SimpleFIN sync failed');
+      setError(err instanceof Error ? err.message : 'Failed to connect to GitHub');
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleTriggerWorkflow = async () => {
+    setError(null);
+    setSuccessMsg(null);
+    setTriggering(true);
+    try {
+      saveGitHubConfig({
+        repo: repo.trim() || DEFAULT_GITHUB_REPO,
+        branch: branch.trim() || DEFAULT_GITHUB_BRANCH,
+        token: token.trim(),
+      });
+      await triggerGitHubRefreshWorkflow();
+      setSuccessMsg(
+        'Triggered the daily SimpleFIN & S&P 500 GitHub Actions workflow! Wait ~30 seconds, then click Pull Latest.'
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to trigger GitHub Actions workflow');
+    } finally {
+      setTriggering(false);
+    }
+  };
+
+  const handleClearToken = () => {
+    saveGitHubConfig({ repo: DEFAULT_GITHUB_REPO, branch: DEFAULT_GITHUB_BRANCH, token: '' });
+    setToken('');
+    setSuccessMsg('Cleared GitHub token from this browser.');
+    setError(null);
   };
 
   return (
@@ -91,10 +102,10 @@ export const SimpleFinModal: React.FC<SimpleFinModalProps> = ({
         <div className="card-header" style={{ marginBottom: 14 }}>
           <div>
             <h2 className="card-title" style={{ fontSize: 18 }}>
-              SimpleFIN Bridge Connection
+              GitHub Data &amp; SimpleFIN Sync
             </h2>
             <p className="card-subtitle">
-              Read-only bank syncing via the open SimpleFIN protocol.
+              Serverless PWA backed by the <code>data</code> branch &amp; daily GitHub Actions.
             </p>
           </div>
           <button className="btn btn-ghost btn-sm" onClick={onClose} aria-label="Close">
@@ -104,84 +115,59 @@ export const SimpleFinModal: React.FC<SimpleFinModalProps> = ({
 
         <div className="banner banner-info" style={{ marginBottom: 16 }}>
           <div style={{ flex: 1 }}>
-            <strong>How to get a Setup Token:</strong> Create or sign in to{' '}
+            <strong>How it works:</strong> GitHub Actions refreshes SimpleFIN accounts and S&amp;P 500
+            YTD data daily at <strong>08:00 UTC</strong> into the <code>{branch || 'data'}</code>{' '}
+            branch of <code>{repo || DEFAULT_GITHUB_REPO}</code>. Enter a fine-grained{' '}
             <a
-              href="https://bridge.simplefin.org/simplefin/create"
+              href="https://github.com/settings/personal-access-tokens/new"
               target="_blank"
               rel="noreferrer"
               style={{ color: 'inherit', fontWeight: 700 }}
             >
-              SimpleFIN Bridge <ExternalLink size={12} style={{ verticalAlign: 'middle' }} />
-            </a>
-            , link your bank accounts, click <em>New Connection</em>, and paste the Base64 Setup Token below.
+              GitHub PAT <ExternalLink size={12} style={{ verticalAlign: 'middle' }} />
+            </a>{' '}
+            with <em>Contents: Read &amp; Write</em> (and optionally <em>Actions: Read &amp; Write</em>{' '}
+            for on-demand runs) — stored only in this browser.
           </div>
         </div>
 
-        <div className="segmented" style={{ marginBottom: 16 }}>
-          <button
-            type="button"
-            className={mode === 'token' ? 'active' : ''}
-            onClick={() => setMode('token')}
-          >
-            Claim Setup Token
-          </button>
-          <button
-            type="button"
-            className={mode === 'url' ? 'active' : ''}
-            onClick={() => setMode('url')}
-          >
-            Existing Access URL
-          </button>
-        </div>
-
-        <form onSubmit={handleConnectAndSync} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          {mode === 'token' ? (
+        <form onSubmit={handleSaveAndPull} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 10 }}>
             <div className="field">
-              <label htmlFor="sf-token">SimpleFIN Setup Token (Base64)</label>
-              <textarea
-                id="sf-token"
-                className="input"
-                rows={3}
-                placeholder="aHR0cHM6Ly9icmlkZ2Uuc2ltcGxlZmluLm9yZy9zaW1wbGVmaW4vY2xhaW0v..."
-                value={setupToken}
-                onChange={(e) => setSetupToken(e.target.value)}
-                style={{ fontFamily: 'monospace', fontSize: 12 }}
-              />
-              <span className="text-muted" style={{ fontSize: 11 }}>
-                Claimed once via your local FinPulse server and exchanged for a persistent Access URL.
-              </span>
-            </div>
-          ) : (
-            <div className="field">
-              <label htmlFor="sf-url">SimpleFIN Access URL</label>
+              <label htmlFor="gh-repo">GitHub Repository</label>
               <input
-                id="sf-url"
-                type="password"
+                id="gh-repo"
+                type="text"
                 className="input"
-                placeholder="https://user:pass@bridge.simplefin.org/simplefin"
-                value={accessUrl}
-                onChange={(e) => setAccessUrl(e.target.value)}
+                placeholder="howardchung/finpulse-pwa"
+                value={repo}
+                onChange={(e) => setRepo(e.target.value)}
               />
-              <span className="text-muted" style={{ fontSize: 11 }}>
-                Stored locally on this device. Proxied through your local Node server to handle SimpleFIN Basic Auth & CORS.
-              </span>
             </div>
-          )}
+            <div className="field">
+              <label htmlFor="gh-branch">Data Branch</label>
+              <input
+                id="gh-branch"
+                type="text"
+                className="input"
+                placeholder="data"
+                value={branch}
+                onChange={(e) => setBranch(e.target.value)}
+              />
+            </div>
+          </div>
 
           <div className="field">
-            <label htmlFor="sf-days">Transaction Sync Window</label>
-            <select
-              id="sf-days"
-              className="select"
-              value={daysBack}
-              onChange={(e) => setDaysBack(Number(e.target.value))}
-            >
-              <option value={30}>Last 30 days</option>
-              <option value={60}>Last 60 days</option>
-              <option value={90}>Last 90 days (Recommended)</option>
-              <option value={180}>Last 180 days</option>
-              <option value={365}>Last 365 days</option>
-            </select>
+            <label htmlFor="gh-token">GitHub Personal Access Token (PAT)</label>
+            <input
+              id="gh-token"
+              type="password"
+              className="input"
+              placeholder="github_pat_..."
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              style={{ fontFamily: 'monospace', fontSize: 12 }}
+            />
           </div>
 
           {error && (
@@ -202,53 +188,29 @@ export const SimpleFinModal: React.FC<SimpleFinModalProps> = ({
             </div>
           )}
 
-          <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 4 }}>
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap', marginTop: 4 }}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={handleTriggerWorkflow}
+              disabled={triggering || !token.trim()}
+            >
+              {triggering ? <RefreshCw size={14} className="spin" /> : <Play size={14} />}
+              {triggering ? 'Triggering...' : 'Run SimpleFIN Refresh Now'}
+            </button>
             <button type="submit" className="btn btn-primary" disabled={loading}>
               {loading ? <RefreshCw size={14} className="spin" /> : <KeyRound size={14} />}
-              {loading ? 'Syncing with SimpleFIN...' : mode === 'token' ? 'Claim Token & Sync' : 'Sync Accounts Now'}
+              {loading ? 'Pulling from GitHub...' : 'Save & Pull Latest'}
             </button>
           </div>
         </form>
 
         <hr style={{ border: 'none', borderTop: '1px solid var(--border)', margin: '20px 0 16px' }} />
 
-        <div
-          style={{
-            padding: '12px 14px',
-            background: 'var(--surface-subtle)',
-            borderRadius: 10,
-            marginBottom: 16,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-            flexWrap: 'wrap',
-          }}
-        >
-          <div>
-            <div style={{ fontWeight: 600, fontSize: 13 }}>Daily Background Refresh</div>
-            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-              {state.backgroundSyncEnabled === false
-                ? 'Paused — server will only sync when you click Sync.'
-                : nextRunAt
-                ? `Active (every 24h) · Next scheduled sync: ${new Date(nextRunAt).toLocaleString()}`
-                : 'Active (every 24h) — starts automatically once a SimpleFIN Access URL is saved.'}
-            </div>
-          </div>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={state.backgroundSyncEnabled !== false}
-              onChange={(e) => onToggleBackgroundSync(e.target.checked)}
-            />
-            Daily Auto-Sync
-          </label>
-        </div>
-
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
           <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
             Status:{' '}
-            <strong>{state.demoMode ? 'Demo Dataset' : state.accessUrl ? 'Connected to SimpleFIN' : 'Not Connected'}</strong>
+            <strong>{state.demoMode ? 'Demo Dataset' : token ? 'GitHub Connected' : 'Local Only'}</strong>
             {' · '}Last synced: {formatRelativeTime(state.lastSyncedAt)}
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -267,16 +229,9 @@ export const SimpleFinModal: React.FC<SimpleFinModalProps> = ({
                 Load Demo Data
               </button>
             )}
-            {state.accessUrl && (
-              <button
-                type="button"
-                className="btn btn-sm btn-danger"
-                onClick={() => {
-                  onDisconnect();
-                  setAccessUrl('');
-                }}
-              >
-                <Trash2 size={13} /> Disconnect
+            {token && (
+              <button type="button" className="btn btn-sm btn-danger" onClick={handleClearToken}>
+                <Trash2 size={13} /> Clear Token
               </button>
             )}
           </div>

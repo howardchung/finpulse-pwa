@@ -1,0 +1,207 @@
+import type { AppState } from '../types';
+
+const GITHUB_CONFIG_KEY = 'finpulse_github_config_v1';
+
+export interface GitHubClientConfig {
+  repo: string; // e.g. "howardchung/finpulse-pwa"
+  branch: string; // e.g. "data"
+  token: string;
+}
+
+export const DEFAULT_GITHUB_REPO = 'howardchung/finpulse-pwa';
+export const DEFAULT_GITHUB_BRANCH = 'data';
+
+export function loadGitHubConfig(): GitHubClientConfig {
+  try {
+    const raw = localStorage.getItem(GITHUB_CONFIG_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<GitHubClientConfig>;
+      return {
+        repo: (parsed.repo || DEFAULT_GITHUB_REPO).trim(),
+        branch: (parsed.branch || DEFAULT_GITHUB_BRANCH).trim(),
+        token: (parsed.token || '').trim(),
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return {
+    repo: DEFAULT_GITHUB_REPO,
+    branch: DEFAULT_GITHUB_BRANCH,
+    token: '',
+  };
+}
+
+export function saveGitHubConfig(config: GitHubClientConfig): void {
+  try {
+    localStorage.setItem(
+      GITHUB_CONFIG_KEY,
+      JSON.stringify({
+        repo: config.repo.trim() || DEFAULT_GITHUB_REPO,
+        branch: config.branch.trim() || DEFAULT_GITHUB_BRANCH,
+        token: config.token.trim(),
+      })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function isGitHubConfigured(config = loadGitHubConfig()): boolean {
+  return Boolean(config.repo && config.branch && config.token);
+}
+
+function decodeBase64Utf8(b64: string): string {
+  const binary = atob(b64.replace(/\n/g, ''));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder('utf-8').decode(bytes);
+}
+
+function encodeBase64Utf8(str: string): string {
+  const bytes = new TextEncoder().encode(str);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function githubHeaders(token: string): Record<string, string> {
+  return {
+    Authorization: `Bearer ${token}`,
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+}
+
+let cachedStateSha: string | null = null;
+
+export async function pullGitHubJson<T>(
+  filePath: string,
+  config = loadGitHubConfig()
+): Promise<{ data: T; sha: string } | null> {
+  if (!isGitHubConfigured(config)) {
+    throw new Error('GitHub data connection is not configured.');
+  }
+
+  const url = `https://api.github.com/repos/${config.repo}/contents/${encodeURIComponent(filePath)}?ref=${encodeURIComponent(config.branch)}`;
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: githubHeaders(config.token),
+    cache: 'no-store',
+  });
+
+  if (res.status === 404) {
+    return null;
+  }
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`GitHub read failed (HTTP ${res.status}): ${text.slice(0, 160)}`);
+  }
+
+  const payload = (await res.json()) as { content?: string; sha?: string };
+  if (!payload.content || !payload.sha) {
+    return null;
+  }
+
+  const data = JSON.parse(decodeBase64Utf8(payload.content)) as T;
+  if (filePath === 'state.json') {
+    cachedStateSha = payload.sha;
+  }
+  return { data, sha: payload.sha };
+}
+
+export async function pushGitHubState(
+  state: AppState,
+  baseRevision?: number,
+  config = loadGitHubConfig()
+): Promise<{ ok: boolean; merged: boolean; revision: number; state?: AppState }> {
+  if (!isGitHubConfigured(config)) {
+    throw new Error('GitHub data connection is not configured.');
+  }
+
+  const nextRevision = (typeof baseRevision === 'number' ? baseRevision : 0) + 1;
+  const payloadToWrite = { ...state, revision: nextRevision };
+
+  const attemptPut = async (sha: string | null) => {
+    const body: Record<string, unknown> = {
+      message: 'Update FinPulse state from PWA',
+      content: encodeBase64Utf8(JSON.stringify(payloadToWrite, null, 2)),
+      branch: config.branch,
+    };
+    if (sha) body.sha = sha;
+
+    const url = `https://api.github.com/repos/${config.repo}/contents/state.json`;
+    return fetch(url, {
+      method: 'PUT',
+      headers: {
+        ...githubHeaders(config.token),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+  };
+
+  if (!cachedStateSha) {
+    try {
+      await pullGitHubJson<AppState>('state.json', config);
+    } catch {
+      // File may not exist yet
+    }
+  }
+
+  let res = await attemptPut(cachedStateSha);
+  if (res.status === 409) {
+    // Refresh SHA once and retry
+    const latest = await pullGitHubJson<AppState & { revision?: number }>('state.json', config);
+    const latestRev = typeof latest?.data?.revision === 'number' ? latest.data.revision : nextRevision;
+    payloadToWrite.revision = Math.max(nextRevision, latestRev + 1);
+    res = await attemptPut(latest?.sha || null);
+  }
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`GitHub save failed (HTTP ${res.status}): ${text.slice(0, 160)}`);
+  }
+
+  const saved = (await res.json()) as { content?: { sha?: string } };
+  if (saved.content?.sha) {
+    cachedStateSha = saved.content.sha;
+  }
+
+  return {
+    ok: true,
+    merged: false,
+    revision: payloadToWrite.revision,
+  };
+}
+
+export async function triggerGitHubRefreshWorkflow(
+  config = loadGitHubConfig()
+): Promise<void> {
+  if (!isGitHubConfigured(config)) {
+    throw new Error('GitHub token is required to trigger the refresh workflow.');
+  }
+  const url = `https://api.github.com/repos/${config.repo}/actions/workflows/daily-refresh.yml/dispatches`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      ...githubHeaders(config.token),
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ ref: 'main' }),
+  });
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(
+      res.status === 403
+        ? 'Your GitHub token needs Actions (Read & Write) permission to trigger workflows.'
+        : `Failed to trigger workflow (HTTP ${res.status}): ${text.slice(0, 160)}`
+    );
+  }
+}

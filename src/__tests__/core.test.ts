@@ -1,6 +1,3 @@
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CATEGORIES, matchCategory, normalizeMerchant } from '../lib/categories';
 import {
@@ -18,13 +15,14 @@ import {
   extractYtdTaxMetrics,
 } from '../lib/tax';
 import { createDemoState } from '../lib/demoData';
+import { buildKingCountyWhereClause } from '../lib/property';
 import {
-  buildKingCountyWhereClause,
   buildSimpleFinAccountsRequest,
-  createAppServer,
   decodeSetupToken,
+  runSimpleFinSyncOnState,
   validateHttpsUrl,
-} from '../../server/index';
+} from '../../scripts/sync';
+import { mergeConflictingStates, type RevisionedAppState } from '../../scripts/merge';
 
 describe('SimpleFIN proxy helpers', () => {
   it('decodes valid Base64 Setup Token to HTTPS claim URL', () => {
@@ -352,50 +350,8 @@ describe('Federal Tax Estimator', () => {
   });
 });
 
-describe('Server state persistence API', () => {
-  it('persists and retrieves app state via GET/PUT /api/state', async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'finpulse-test-'));
-    const dataFile = path.join(tmpDir, 'state.json');
-    const srv = createAppServer({ dataFile });
-
-    await new Promise<void>((resolve) => srv.listen(0, resolve));
-    const addr = srv.address();
-    const port = typeof addr === 'object' && addr ? addr.port : 0;
-    const base = `http://127.0.0.1:${port}`;
-
-    try {
-      // Initially empty
-      const initial = await fetch(`${base}/api/state`).then((r) => r.json());
-      expect(initial.exists).toBe(false);
-
-      // Save demo state
-      const demo = createDemoState();
-      const putRes = await fetch(`${base}/api/state`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ state: demo }),
-      });
-      expect(putRes.status).toBe(200);
-
-      // Read back persisted state
-      const loaded = await fetch(`${base}/api/state`).then((r) => r.json());
-      expect(loaded.exists).toBe(true);
-      expect(loaded.state.accounts.length).toBe(demo.accounts.length);
-      expect(loaded.state.transactions.length).toBe(demo.transactions.length);
-
-      // Verify owner-only file permissions (0600)
-      const mode = fs.statSync(dataFile).mode & 0o777;
-      expect(mode).toBe(0o600);
-    } finally {
-      srv.close();
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
-  });
-
-  it('runs background SimpleFIN sync, preserves manual accounts, and updates disk state', async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'finpulse-bgsync-'));
-    const dataFile = path.join(tmpDir, 'state.json');
-
+describe('GitHub Actions refresh & conflict merge', () => {
+  it('runs SimpleFIN sync, preserves manual accounts, and computes net worth snapshot', async () => {
     const mockFetch = (async () =>
       new Response(
         JSON.stringify({
@@ -421,263 +377,83 @@ describe('Server state persistence API', () => {
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       )) as unknown as typeof fetch;
 
-    const srv = createAppServer({
-      dataFile,
-      fetchImpl: mockFetch,
-      enableBackgroundSync: true,
-      syncIntervalHours: 24,
-    });
-
-    await new Promise<void>((resolve) => srv.listen(0, resolve));
-    const addr = srv.address();
-    const port = typeof addr === 'object' && addr ? addr.port : 0;
-    const base = `http://127.0.0.1:${port}`;
-
-    try {
-      const seedState = {
-        ...createDemoState(),
-        accessUrl: 'https://user:pass@bridge.simplefin.org/simplefin',
-        demoMode: false,
-        backgroundSyncEnabled: true,
-        accounts: [
-          {
-            id: 'manual_home_1',
-            name: 'Primary Residence',
-            institution: 'King County Assessor',
-            currency: 'USD',
-            balance: 850000,
-            balanceDate: Math.floor(Date.now() / 1000),
-            type: 'real_estate' as const,
-            isManual: true,
-          },
-        ],
-        transactions: [],
-      };
-
-      await fetch(`${base}/api/state`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ state: seedState }),
-      });
-
-      const bgRes = await fetch(`${base}/api/simplefin/background-sync`, {
-        method: 'POST',
-      }).then((r) => r.json());
-
-      expect(bgRes.accountsCount).toBe(2); // Live Checking + preserved Primary Residence
-      expect(bgRes.transactionsCount).toBe(1);
-
-      const loaded = await fetch(`${base}/api/state`).then((r) => r.json());
-      expect(loaded.state.accounts.some((a: { id: string }) => a.id === 'manual_home_1')).toBe(true);
-      expect(loaded.state.transactions[0].categoryId).toBe('groceries');
-      expect(loaded.state.snapshots[loaded.state.snapshots.length - 1].netWorth).toBe(855200);
-    } finally {
-      srv.close();
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
-  });
-
-  it('smart-merges stale client writes with newer server background syncs', async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'finpulse-merge-'));
-    const dataFile = path.join(tmpDir, 'state.json');
-    const srv = createAppServer({ dataFile, enableBackgroundSync: false });
-
-    await new Promise<void>((resolve) => srv.listen(0, resolve));
-    const addr = srv.address();
-    const port = typeof addr === 'object' && addr ? addr.port : 0;
-    const base = `http://127.0.0.1:${port}`;
-
-    try {
-      const initial = createDemoState();
-      const firstTx = initial.transactions[0];
-
-      // 1. Save revision 1
-      const r1 = await fetch(`${base}/api/state`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ state: initial }),
-      }).then((r) => r.json());
-      expect(r1.revision).toBe(1);
-
-      // 2. Simulate overnight server sync updating to revision 2 with a new transaction
-      const serverUpdated = {
-        ...initial,
-        lastSyncedAt: Date.now() + 10000,
-        transactions: [
-          {
-            id: 'overnight_tx_999',
-            accountId: initial.accounts[0].id,
-            accountName: initial.accounts[0].name,
-            date: '2026-12-06',
-            timestamp: Math.floor(Date.now() / 1000) + 10,
-            amount: -42.0,
-            description: 'OVERNIGHT COFFEE',
-            payee: '',
-            merchant: 'Overnight Coffee',
-            pending: false,
-            categoryId: 'dining',
-          },
-          ...initial.transactions,
-        ],
-      };
-      const r2 = await fetch(`${base}/api/state`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ state: serverUpdated, baseRevision: 1 }),
-      }).then((r) => r.json());
-      expect(r2.revision).toBe(2);
-      expect(r2.merged).toBe(false);
-
-      // 3. Stale client (still at baseRevision 1) edits a category & adds a rule
-      const staleClientState = {
-        ...initial,
-        rules: [
-          { id: 'r_client', pattern: 'acme', categoryId: 'business_exp' as const, matchField: 'any' as const },
-        ],
-        transactions: initial.transactions.map((t) =>
-          t.id === firstTx.id ? { ...t, categoryId: 'travel', manualCategory: true } : t
-        ),
-      };
-      const r3 = await fetch(`${base}/api/state`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ state: staleClientState, baseRevision: 1 }),
-      }).then((r) => r.json());
-
-      expect(r3.merged).toBe(true);
-      expect(r3.revision).toBe(3);
-      // Overnight server transaction was NOT wiped out
-      expect(r3.state.transactions.some((t: { id: string }) => t.id === 'overnight_tx_999')).toBe(true);
-      // Client's manual category edit and new rule WERE preserved
-      const mergedFirst = r3.state.transactions.find((t: { id: string }) => t.id === firstTx.id);
-      expect(mergedFirst.categoryId).toBe('travel');
-      expect(mergedFirst.manualCategory).toBe(true);
-      expect(r3.state.rules.some((r: { pattern: string }) => r.pattern === 'acme')).toBe(true);
-    } finally {
-      srv.close();
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
-  });
-
-  it('serves owner-scoped balances and transactions via /api/owners/:owner with optional API key', async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'finpulse-owner-api-'));
-    const dataFile = path.join(tmpDir, 'state.json');
-    const srv = createAppServer({
-      dataFile,
-      enableBackgroundSync: false,
-      externalApiKey: 'secret-test-key',
-    });
-
-    await new Promise<void>((resolve) => srv.listen(0, resolve));
-    const addr = srv.address();
-    const port = typeof addr === 'object' && addr ? addr.port : 0;
-    const base = `http://127.0.0.1:${port}`;
-
-    try {
-      const demo = createDemoState();
-      const seeded = {
-        ...demo,
-        accounts: [
-          { ...demo.accounts[0], id: 'acc_howard', name: 'Howard Checking', balance: 5000, owner: 'Howard' },
-          { ...demo.accounts[1], id: 'acc_casey_chk', name: 'Casey Checking', balance: 3200, owner: 'Casey' },
-          { ...demo.accounts[3], id: 'acc_casey_cc', name: 'Casey Card', balance: -450, type: 'credit' as const, owner: 'Casey' },
-        ],
-        transactions: [
-          { ...demo.transactions[0], id: 't_h', accountId: 'acc_howard', accountName: 'Howard Checking', amount: -50 },
-          { ...demo.transactions[1], id: 't_c1', accountId: 'acc_casey_chk', accountName: 'Casey Checking', date: '2026-12-05', amount: -25, categoryId: 'dining' },
-          { ...demo.transactions[2], id: 't_c2', accountId: 'acc_casey_cc', accountName: 'Casey Card', date: '2026-11-10', amount: -80, categoryId: 'groceries' },
-        ],
-      };
-
-      await fetch(`${base}/api/state`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ state: seeded }),
-      });
-
-      // Missing API key -> 401
-      const unauth = await fetch(`${base}/api/owners/Casey`);
-      expect(unauth.status).toBe(401);
-
-      // Valid Bearer key -> returns ONLY Casey's accounts & transactions
-      const res = await fetch(`${base}/api/owners/Casey`, {
-        headers: { Authorization: 'Bearer secret-test-key' },
-      }).then((r) => r.json());
-
-      expect(res.summary.accountCount).toBe(2);
-      expect(res.summary.assets).toBe(3200);
-      expect(res.summary.liabilities).toBe(450);
-      expect(res.summary.netWorth).toBe(2750);
-      expect(res.transactions).toHaveLength(2);
-      expect(res.transactions.every((t: { id: string }) => t.id !== 't_h')).toBe(true);
-
-      // Date filter on /transactions sub-route
-      const txRes = await fetch(`${base}/api/owners/casey/transactions?startDate=2026-12-01`, {
-        headers: { 'X-API-Key': 'secret-test-key' },
-      }).then((r) => r.json());
-      expect(txRes.count).toBe(1);
-      expect(txRes.transactions[0].id).toBe('t_c1');
-      expect(txRes.transactions[0].categoryName).toBe('Dining & Drinks');
-    } finally {
-      srv.close();
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
-  });
-
-  it('operates purely in memory with GitHub store without writing state.json to disk', async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'finpulse-memgh-'));
-    const dataFile = path.join(tmpDir, 'should-not-exist.json');
-
-    let remoteState: Record<string, unknown> | null = createDemoState() as unknown as Record<string, unknown>;
-    let pushCount = 0;
-
-    const mockGitHubStore = {
-      enabled: true,
-      repo: 'howardchung/finpulse-data',
-      pull: async () => (remoteState ? { state: remoteState, sha: 'sha-1' } : null),
-      push: async (s: Record<string, unknown>) => {
-        remoteState = s;
-        pushCount++;
-      },
-      schedulePush: (s: Record<string, unknown>) => {
-        remoteState = s;
-        pushCount++;
-      },
-      flush: async () => {},
-      close: () => {},
+    const seedState = {
+      ...createDemoState(),
+      accessUrl: 'https://user:pass@bridge.simplefin.org/simplefin',
+      demoMode: false,
+      backgroundSyncEnabled: true,
+      accounts: [
+        {
+          id: 'manual_home_1',
+          name: 'Primary Residence',
+          institution: 'King County Assessor',
+          currency: 'USD',
+          balance: 850000,
+          balanceDate: Math.floor(Date.now() / 1000),
+          type: 'real_estate' as const,
+          isManual: true,
+        },
+      ],
+      transactions: [],
     };
 
-    const srv = createAppServer({
-      dataFile,
-      enableBackgroundSync: false,
-      githubStore: mockGitHubStore,
+    const result = await runSimpleFinSyncOnState(seedState, {
+      fetchImpl: mockFetch,
+      buildRequest: buildSimpleFinAccountsRequest,
+      daysBack: 90,
     });
 
-    await new Promise<void>((resolve) => srv.listen(0, resolve));
-    const addr = srv.address();
-    const port = typeof addr === 'object' && addr ? addr.port : 0;
-    const base = `http://127.0.0.1:${port}`;
+    expect(result.skipped).toBeFalsy();
+    expect(result.accountsCount).toBe(2);
+    expect(result.transactionsCount).toBe(1);
+    expect(result.nextState?.accounts.some((a) => a.id === 'manual_home_1')).toBe(true);
+    expect(result.nextState?.transactions[0].categoryId).toBe('groceries');
+    const lastSnap = result.nextState?.snapshots[result.nextState.snapshots.length - 1];
+    expect(lastSnap?.netWorth).toBe(855200);
+  });
 
-    try {
-      const health = await fetch(`${base}/api/health`).then((r) => r.json());
-      expect(health.storageMode).toBe('memory+github');
+  it('smart-merges stale client edits with newer GitHub Actions syncs', () => {
+    const initial = createDemoState() as unknown as RevisionedAppState;
+    const firstTx = initial.transactions[0];
 
-      const loaded = await fetch(`${base}/api/state`).then((r) => r.json());
-      expect(loaded.exists).toBe(true);
-      expect(loaded.storageMode).toBe('memory+github');
+    const serverUpdated: RevisionedAppState = {
+      ...initial,
+      revision: 2,
+      lastSyncedAt: Date.now() + 10000,
+      transactions: [
+        {
+          id: 'overnight_tx_999',
+          accountId: initial.accounts[0].id,
+          accountName: initial.accounts[0].name,
+          date: '2026-12-06',
+          timestamp: Math.floor(Date.now() / 1000) + 10,
+          amount: -42.0,
+          description: 'OVERNIGHT COFFEE',
+          payee: '',
+          merchant: 'Overnight Coffee',
+          pending: false,
+          categoryId: 'dining',
+        },
+        ...initial.transactions,
+      ],
+    };
 
-      // PUT updates memory + triggers GitHub push, never touches disk
-      const putRes = await fetch(`${base}/api/state`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ state: loaded.state, baseRevision: loaded.revision }),
-      }).then((r) => r.json());
-      expect(putRes.ok).toBe(true);
-      expect(pushCount).toBe(1);
-      expect(fs.existsSync(dataFile)).toBe(false);
-    } finally {
-      srv.close();
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
+    const staleClient: RevisionedAppState = {
+      ...initial,
+      revision: 1,
+      rules: [
+        { id: 'r_client', pattern: 'acme', categoryId: 'business_exp', matchField: 'any' },
+      ],
+      transactions: initial.transactions.map((t) =>
+        t.id === firstTx.id ? { ...t, categoryId: 'travel', manualCategory: true } : t
+      ),
+    };
+
+    const merged = mergeConflictingStates(serverUpdated, staleClient);
+    expect(merged.transactions.some((t) => t.id === 'overnight_tx_999')).toBe(true);
+    const mergedFirst = merged.transactions.find((t) => t.id === firstTx.id);
+    expect(mergedFirst?.categoryId).toBe('travel');
+    expect(mergedFirst?.manualCategory).toBe(true);
+    expect(merged.rules.some((r) => r.pattern === 'acme')).toBe(true);
   });
 });

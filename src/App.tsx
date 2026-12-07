@@ -29,7 +29,7 @@ import {
   saveServerState,
 } from './lib/storage';
 import { createDemoState } from './lib/demoData';
-import { mergeSimpleFinPayload, syncSimpleFinAccounts } from './lib/simplefin';
+import { isGitHubConfigured } from './lib/githubClient';
 import { matchCategory } from './lib/categories';
 import { formatRelativeTime } from './lib/format';
 import { DashboardView } from './components/DashboardView';
@@ -251,16 +251,26 @@ export const App: React.FC = () => {
     setInstallPrompt(null);
   };
 
+  const pullLatestFromGitHub = async () => {
+    const res = await fetchServerState();
+    hydratedFromServerRef.current = true;
+    if (res.exists && res.state) {
+      serverRevisionRef.current = res.revision;
+      skipNextServerSaveRef.current = true;
+      setState(res.state);
+      saveAppState(res.state);
+      setServerSyncStatus('saved');
+    }
+  };
+
   const handleQuickSync = async () => {
-    if (!state.accessUrl) {
+    if (!isGitHubConfigured()) {
       setShowSyncModal(true);
       return;
     }
     setQuickSyncing(true);
     try {
-      const startDate = Math.floor(Date.now() / 1000) - 90 * 86400;
-      const payload = await syncSimpleFinAccounts(state.accessUrl, { startDate, pending: true });
-      setState((prev) => mergeSimpleFinPayload(prev, payload, prev.accessUrl));
+      await pullLatestFromGitHub();
     } catch {
       setShowSyncModal(true);
     } finally {
@@ -690,24 +700,12 @@ export const App: React.FC = () => {
         })}
       </nav>
 
-      {/* SimpleFIN Connection Modal */}
+      {/* GitHub Data & Sync Modal */}
       {showSyncModal && (
         <SimpleFinModal
           state={state}
           onClose={() => setShowSyncModal(false)}
-          onSyncSuccess={(payload, url) => {
-            setState((prev) => mergeSimpleFinPayload(prev, payload, url));
-          }}
-          onToggleBackgroundSync={(enabled) => {
-            setState((prev) => ({ ...prev, backgroundSyncEnabled: enabled }));
-          }}
-          onDisconnect={() => {
-            setState((prev) => ({
-              ...prev,
-              accessUrl: '',
-              syncErrors: [],
-            }));
-          }}
+          onPullFromGitHub={pullLatestFromGitHub}
           onLoadDemo={() => {
             setState(createDemoState());
           }}

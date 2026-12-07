@@ -2,6 +2,95 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+export interface SimpleFinAccountsRequestOptions {
+  startDate?: number | string | null;
+  endDate?: number | string | null;
+  pending?: boolean;
+}
+
+export interface SimpleFinAccountsRequest {
+  url: string;
+  headers: Record<string, string>;
+}
+
+/**
+ * Validate that a URL is an HTTPS URL (prevents non-HTTP/local-file SSRF).
+ */
+export function validateHttpsUrl(rawUrl: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error('Invalid URL format');
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error('Only HTTPS SimpleFIN URLs are supported');
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '::1' ||
+    host.endsWith('.local')
+  ) {
+    throw new Error('Localhost URLs are not allowed for SimpleFIN endpoints');
+  }
+  return parsed;
+}
+
+/**
+ * Decode a SimpleFIN Setup Token (Base64-encoded Claim URL).
+ */
+export function decodeSetupToken(setupToken: unknown): string {
+  const cleaned = String(setupToken || '').trim();
+  if (!cleaned) {
+    throw new Error('Setup token is required');
+  }
+  let claimUrl: string;
+  try {
+    claimUrl = Buffer.from(cleaned, 'base64').toString('utf-8').trim();
+  } catch {
+    throw new Error('Setup token is not valid Base64');
+  }
+  validateHttpsUrl(claimUrl);
+  return claimUrl;
+}
+
+/**
+ * Build the SimpleFIN /accounts request URL and Basic Auth header from an Access URL.
+ */
+export function buildSimpleFinAccountsRequest(
+  accessUrl: string,
+  { startDate, endDate, pending = true }: SimpleFinAccountsRequestOptions = {}
+): SimpleFinAccountsRequest {
+  const parsed = validateHttpsUrl(accessUrl);
+  const username = decodeURIComponent(parsed.username || '');
+  const password = decodeURIComponent(parsed.password || '');
+
+  const basePath = parsed.pathname.replace(/\/+$/, '');
+  const target = new URL(`${parsed.origin}${basePath}/accounts`);
+  target.searchParams.set('version', '2');
+  if (startDate !== undefined && startDate !== null && startDate !== '') {
+    target.searchParams.set('start-date', String(Math.floor(Number(startDate))));
+  }
+  if (endDate !== undefined && endDate !== null && endDate !== '') {
+    target.searchParams.set('end-date', String(Math.floor(Number(endDate))));
+  }
+  if (pending) {
+    target.searchParams.set('pending', '1');
+  }
+
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+  if (username || password) {
+    const encoded = Buffer.from(`${username}:${password}`, 'utf-8').toString('base64');
+    headers.Authorization = `Basic ${encoded}`;
+  }
+
+  return { url: target.toString(), headers };
+}
+
 const __syncFilename = fileURLToPath(import.meta.url);
 const __syncDirname = path.dirname(__syncFilename);
 const DEFAULT_RULES_FILE = path.resolve(

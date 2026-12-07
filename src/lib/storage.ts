@@ -1,6 +1,7 @@
 import type { AppState } from '../types';
 import { createDemoState } from './demoData';
 import { buildNetWorthSeries, computeMonthlyCashFlow } from './analytics';
+import { isGitHubConfigured, pullGitHubJson, pushGitHubState } from './githubClient';
 
 const STORAGE_KEY = 'finpulse_pwa_state_v1';
 
@@ -33,17 +34,17 @@ export async function fetchServerState(): Promise<{
   state: AppState | null;
   revision?: number;
 }> {
-  const res = await fetch('/api/state', {
-    method: 'GET',
-    headers: { Accept: 'application/json' },
-  });
-  if (!res.ok) {
-    throw new Error(`Failed to load server state (HTTP ${res.status})`);
+  if (!isGitHubConfigured()) {
+    throw new Error('GitHub sync not configured');
   }
-  return (await res.json()) as {
-    exists: boolean;
-    state: AppState | null;
-    revision?: number;
+  const pulled = await pullGitHubJson<AppState & { revision?: number }>('state.json');
+  if (!pulled?.data) {
+    return { exists: false, state: null };
+  }
+  return {
+    exists: true,
+    state: pulled.data,
+    revision: typeof pulled.data.revision === 'number' ? pulled.data.revision : 0,
   };
 }
 
@@ -51,20 +52,18 @@ export async function saveServerState(
   state: AppState,
   baseRevision?: number
 ): Promise<{ ok: boolean; merged: boolean; revision: number; state?: AppState }> {
-  const res = await fetch('/api/state', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ state, baseRevision }),
-  });
-  if (!res.ok) {
-    throw new Error(`Failed to save server state (HTTP ${res.status})`);
+  return pushGitHubState(state, baseRevision);
+}
+
+export async function fetchSp500YtdFromGitHub<T = unknown>(): Promise<T> {
+  if (!isGitHubConfigured()) {
+    throw new Error('Configure your GitHub token in Sync Settings to load S&P 500 YTD data.');
   }
-  return (await res.json()) as {
-    ok: boolean;
-    merged: boolean;
-    revision: number;
-    state?: AppState;
-  };
+  const pulled = await pullGitHubJson<T>('sp500-ytd.json');
+  if (!pulled?.data) {
+    throw new Error('No sp500-ytd.json found yet on the data branch. Run the daily GitHub Actions workflow.');
+  }
+  return pulled.data;
 }
 
 function downloadFile(content: string, filename: string, mimeType: string): void {
