@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -176,7 +176,10 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
   const handleCategoryChange = (tx: Transaction, newCategoryId: string) => {
     onCategorizeTransaction(tx.id, newCategoryId);
     const matchingCount = state.transactions.filter(
-      (t) => t.merchant.toLowerCase() === tx.merchant.toLowerCase() && t.categoryId !== newCategoryId
+      (t) =>
+        t.id !== tx.id &&
+        t.merchant.toLowerCase() === tx.merchant.toLowerCase() &&
+        t.categoryId !== newCategoryId
     ).length;
     if (matchingCount > 0) {
       setRulePrompt({
@@ -185,8 +188,17 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
         categoryName: catMap.get(newCategoryId)?.name || newCategoryId,
         matchingCount,
       });
+    } else {
+      setRulePrompt(null);
     }
   };
+
+  // Auto-dismiss the optional "Apply to all" toast after 8 seconds
+  useEffect(() => {
+    if (!rulePrompt) return;
+    const timer = window.setTimeout(() => setRulePrompt(null), 8_000);
+    return () => window.clearTimeout(timer);
+  }, [rulePrompt]);
 
   return (
     <>
@@ -195,9 +207,10 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
           <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Sparkles size={15} style={{ flexShrink: 0 }} />
             <span>
-              Apply <strong>{rulePrompt.categoryName}</strong> to all{' '}
-              <strong>{rulePrompt.matchingCount}</strong> other transactions from{' '}
-              <strong>{rulePrompt.merchant}</strong> and save as an auto-rule?
+              Updated! Also apply <strong>{rulePrompt.categoryName}</strong> to{' '}
+              <strong>{rulePrompt.matchingCount}</strong> other{' '}
+              {rulePrompt.matchingCount === 1 ? 'transaction' : 'transactions'} from{' '}
+              <strong>{rulePrompt.merchant}</strong>?
             </span>
           </span>
           <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
@@ -210,8 +223,12 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
             >
               Apply to All &amp; Save Rule
             </button>
-            <button className="btn btn-sm" onClick={() => setRulePrompt(null)}>
-              Just This One
+            <button
+              className="btn btn-sm"
+              onClick={() => setRulePrompt(null)}
+              aria-label="Dismiss"
+            >
+              Dismiss
             </button>
           </div>
         </div>
