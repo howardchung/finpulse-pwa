@@ -8,8 +8,9 @@ import {
   type BackgroundSyncStatus,
   type PersistedAppState,
 } from './sync.js';
-import { createGitHubStoreFromEnv, type GitHubStore } from './githubStore.js';
+import { createGitHubStore, createGitHubStoreFromEnv, type GitHubStore } from './githubStore.js';
 import { mergeConflictingStates, type RevisionedAppState } from './merge.js';
+import { fetchSp500Ytd, type Sp500YtdPayload } from './market.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -195,19 +196,6 @@ export function buildSimpleFinAccountsRequest(
 
 const KING_COUNTY_PARCELS_URL =
   'https://gismaps.kingcounty.gov/arcgis/rest/services/Property/KingCo_PropertyInfo/MapServer/2/query';
-
-const YAHOO_SP500_YTD_URL =
-  'https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC?range=ytd&interval=1d';
-
-interface Sp500YtdPayload {
-  symbol: string;
-  name: string;
-  basePrice: number;
-  currentPrice: number;
-  ytdReturnPct: number;
-  series: Array<{ date: string; close: number; pctReturn: number }>;
-  fetchedAt: number;
-}
 
 let sp500Cache: { payload: Sp500YtdPayload; expiresAt: number } | null = null;
 
@@ -876,88 +864,43 @@ export function createAppServer({
       }
     }
 
-    // Fetch S&P 500 (^GSPC) YTD performance (cached 1 hour in memory)
+    // Fetch S&P 500 (^GSPC) YTD performance (reads from GitHub sp500-ytd.json if fresh, else Yahoo Finance)
     if (req.method === 'GET' && pathname === '/api/market/sp500-ytd') {
       try {
-        if (sp500Cache && Date.now() < sp500Cache.expiresAt) {
+        const forceRefresh = reqUrl.searchParams.get('refresh') === '1';
+        if (!forceRefresh && sp500Cache && Date.now() < sp500Cache.expiresAt) {
           return sendJson(res, 200, sp500Cache.payload);
         }
 
-        const yfRes = await fetchImpl(YAHOO_SP500_YTD_URL, {
-          method: 'GET',
-          headers: {
-            Accept: 'application/json',
-            'User-Agent': 'Mozilla/5.0',
-          },
-        });
-
-        if (!yfRes.ok) {
-          return sendJson(res, 502, {
-            error: `Market data provider returned HTTP ${yfRes.status}`,
-          });
-        }
-
-        const data = (await yfRes.json()) as {
-          chart?: {
-            result?: Array<{
-              meta?: {
-                symbol?: string;
-                regularMarketPrice?: number;
-                chartPreviousClose?: number;
-              };
-              timestamp?: number[];
-              indicators?: {
-                quote?: Array<{ close?: Array<number | null> }>;
-              };
-            }>;
-          };
-        };
-
-        const result = data.chart?.result?.[0];
-        const timestamps = result?.timestamp || [];
-        const closes = result?.indicators?.quote?.[0]?.close || [];
-
-        const validPoints: Array<{ date: string; close: number }> = [];
-        for (let i = 0; i < timestamps.length; i++) {
-          const close = closes[i];
-          if (typeof close === 'number' && Number.isFinite(close)) {
-            const date = new Date(timestamps[i] * 1000).toISOString().slice(0, 10);
-            validPoints.push({ date, close });
+        // Try GitHub sp500-ytd.json written by daily GitHub Actions workflow first
+        const ghRepo = (process.env.GITHUB_DATA_REPO || '').trim();
+        const ghToken = (process.env.GITHUB_DATA_TOKEN || '').trim();
+        if (!forceRefresh && ghRepo && ghToken) {
+          try {
+            const spStore = createGitHubStore({
+              repo: ghRepo,
+              token: ghToken,
+              filePath: 'sp500-ytd.json',
+              branch: (process.env.GITHUB_DATA_BRANCH || 'main').trim(),
+              fetchImpl,
+            });
+            const pulled = await spStore.pull();
+            const cachedPayload = pulled?.state as unknown as Sp500YtdPayload | undefined;
+            if (
+              cachedPayload &&
+              Array.isArray(cachedPayload.series) &&
+              cachedPayload.series.length > 0 &&
+              Date.now() - (cachedPayload.fetchedAt || 0) < 36 * 60 * 60 * 1000
+            ) {
+              sp500Cache = { payload: cachedPayload, expiresAt: Date.now() + 60 * 60 * 1000 };
+              return sendJson(res, 200, cachedPayload);
+            }
+          } catch {
+            // Fall through to live Yahoo Finance fetch
           }
         }
 
-        if (validPoints.length === 0) {
-          return sendJson(res, 502, { error: 'No S&P 500 YTD price points available' });
-        }
-
-        const basePrice =
-          typeof result?.meta?.chartPreviousClose === 'number' &&
-          result.meta.chartPreviousClose > 0
-            ? result.meta.chartPreviousClose
-            : validPoints[0].close;
-
-        const currentPrice =
-          typeof result?.meta?.regularMarketPrice === 'number' &&
-          result.meta.regularMarketPrice > 0
-            ? result.meta.regularMarketPrice
-            : validPoints[validPoints.length - 1].close;
-
-        const series = validPoints.map((pt) => ({
-          date: pt.date,
-          close: Math.round(pt.close * 100) / 100,
-          pctReturn: Math.round(((pt.close - basePrice) / basePrice) * 10000) / 100,
-        }));
-
-        const payload: Sp500YtdPayload = {
-          symbol: '^GSPC',
-          name: 'S&P 500',
-          basePrice: Math.round(basePrice * 100) / 100,
-          currentPrice: Math.round(currentPrice * 100) / 100,
-          ytdReturnPct: Math.round(((currentPrice - basePrice) / basePrice) * 10000) / 100,
-          series,
-          fetchedAt: Date.now(),
-        };
-
+        const payload = await fetchSp500Ytd(fetchImpl);
         sp500Cache = { payload, expiresAt: Date.now() + 60 * 60 * 1000 };
         return sendJson(res, 200, payload);
       } catch (err) {
