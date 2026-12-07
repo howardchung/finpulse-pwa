@@ -63,12 +63,22 @@ const NAV_ITEMS: Array<{ key: TabKey; label: string; shortLabel: string; icon: R
 
 const VALID_TABS = new Set<TabKey>(NAV_ITEMS.map((n) => n.key));
 
-function getTabFromHash(): TabKey {
-  const raw = window.location.hash.replace(/^#\/?/, '').split('?')[0].toLowerCase();
-  if (VALID_TABS.has(raw as TabKey)) {
-    return raw as TabKey;
+function parseHash(): { tab: TabKey; owner: string } {
+  const hash = window.location.hash.replace(/^#\/?/, '');
+  const [pathPart, queryPart] = hash.split('?');
+  const rawTab = (pathPart || '').toLowerCase();
+  const tab: TabKey = VALID_TABS.has(rawTab as TabKey) ? (rawTab as TabKey) : 'dashboard';
+  const params = new URLSearchParams(queryPart || '');
+  const rawOwner = (params.get('owner') || '').trim();
+  const owner = rawOwner || 'Howard';
+  return { tab, owner };
+}
+
+function buildHash(tab: TabKey, owner: string): string {
+  if (!owner || owner === 'Howard') {
+    return `#/${tab}`;
   }
-  return 'dashboard';
+  return `#/${tab}?owner=${encodeURIComponent(owner)}`;
 }
 
 interface BeforeInstallPromptEvent extends Event {
@@ -80,20 +90,32 @@ const DEFAULT_OWNERS = ['Howard', 'Casey'];
 
 export const App: React.FC = () => {
   const [state, setState] = useState<AppState>(() => loadAppState());
-  const [tab, setTabState] = useState<TabKey>(() => getTabFromHash());
-  const [selectedOwner, setSelectedOwner] = useState<string>('Howard');
+  const initialRoute = useMemo(() => parseHash(), []);
+  const [tab, setTabState] = useState<TabKey>(initialRoute.tab);
+  const [selectedOwner, setSelectedOwnerState] = useState<string>(initialRoute.owner);
 
-  const setTab = (next: TabKey) => {
-    setTabState(next);
-    const targetHash = `#/${next}`;
+  const updateHash = (nextTab: TabKey, nextOwner: string) => {
+    const targetHash = buildHash(nextTab, nextOwner);
     if (window.location.hash !== targetHash) {
       window.location.hash = targetHash;
     }
   };
 
+  const setTab = (next: TabKey) => {
+    setTabState(next);
+    updateHash(next, selectedOwner);
+  };
+
+  const setSelectedOwner = (nextOwner: string) => {
+    setSelectedOwnerState(nextOwner);
+    updateHash(tab, nextOwner);
+  };
+
   useEffect(() => {
     const onHashChange = () => {
-      setTabState(getTabFromHash());
+      const parsed = parseHash();
+      setTabState(parsed.tab);
+      setSelectedOwnerState(parsed.owner);
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
