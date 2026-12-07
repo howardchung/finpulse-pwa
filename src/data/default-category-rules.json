@@ -32,6 +32,7 @@
   { "pattern": "charles schwab", "categoryId": "transfer" },
   { "pattern": "reinvestment portfolio", "categoryId": "transfer" },
   { "pattern": "cash advance", "categoryId": "other" },
+  { "pattern": "interest charge", "categoryId": "other" },
 
   { "pattern": "payroll", "categoryId": "salary" },
   { "pattern": "direct deposit", "categoryId": "salary" },
