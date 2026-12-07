@@ -22,7 +22,7 @@ export const DEFAULT_CATEGORIES: Category[] = [
   { id: 'insurance', name: 'Insurance', kind: 'expense', color: '#64748b', monthlyBudget: 220 },
   { id: 'business_exp', name: 'Business Expenses', kind: 'expense', color: '#0f766e', taxTag: 'business_expense' },
   { id: 'charity', name: 'Charity & Giving', kind: 'expense', color: '#84cc16', taxTag: 'charity' },
-  { id: 'taxes_paid', name: 'Taxes Paid', kind: 'expense', color: '#ef4444', taxTag: 'tax_paid' },
+  { id: 'taxes_paid', name: 'Taxes', kind: 'expense', color: '#ef4444', taxTag: 'tax_paid' },
   { id: 'uncategorized', name: 'Uncategorized', kind: 'expense', color: '#94a3b8' },
 
   // Transfers (excluded from income/spend totals)
