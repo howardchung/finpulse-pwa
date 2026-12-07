@@ -60,11 +60,16 @@ export function mergeConflictingStates(
   }
   for (const acc of primaryAccounts || []) {
     const other = accMap.get(acc.id);
+    const clientAcc = clientState.accounts.find((a) => a.id === acc.id);
     if (other && acc.isManual && other.isManual) {
-      // For manual accounts, prefer whichever has the newer balanceDate (or client edit)
-      accMap.set(acc.id, (clientState.accounts.find((a) => a.id === acc.id) || acc));
+      accMap.set(acc.id, clientAcc || acc);
     } else {
-      accMap.set(acc.id, acc);
+      // Preserve user's owner & type edits from client state
+      accMap.set(acc.id, {
+        ...acc,
+        type: clientAcc?.type || acc.type,
+        owner: clientAcc?.owner || acc.owner,
+      });
     }
   }
   const accounts = Array.from(accMap.values());

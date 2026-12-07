@@ -38,7 +38,11 @@ import {
 
 interface NetWorthViewProps {
   state: AppState;
+  allAccounts: Account[];
+  ownerOptions: string[];
+  selectedOwner: string;
   onUpdateAccountType: (accountId: string, type: AccountType) => void;
+  onUpdateAccountOwner: (accountId: string, owner: string) => void;
   onAddManualAccount: (account: Omit<Account, 'id' | 'balanceDate' | 'isManual'>) => void;
   onUpdateManualAccount: (
     accountId: string,
@@ -54,7 +58,11 @@ interface NetWorthViewProps {
 
 export const NetWorthView: React.FC<NetWorthViewProps> = ({
   state,
+  allAccounts,
+  ownerOptions,
+  selectedOwner,
   onUpdateAccountType,
+  onUpdateAccountOwner,
   onAddManualAccount,
   onUpdateManualAccount,
   onDeleteManualAccount,
@@ -65,11 +73,15 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
   const [showAddAccount, setShowAddAccount] = useState(false);
   const [showKingCounty, setShowKingCounty] = useState(false);
   const [showAddSnapshot, setShowAddSnapshot] = useState(false);
+  const [showAllAccountsTable, setShowAllAccountsTable] = useState(false);
 
   // Manual account form
   const [newAccName, setNewAccName] = useState('');
   const [newAccInst, setNewAccInst] = useState('');
   const [newAccType, setNewAccType] = useState<AccountType>('investment');
+  const [newAccOwner, setNewAccOwner] = useState<string>(
+    selectedOwner === 'All' ? 'Howard' : selectedOwner
+  );
   const [newAccBalance, setNewAccBalance] = useState('');
 
   // King County property lookup form
@@ -186,6 +198,7 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
       currency: 'USD',
       balance: signedBal,
       type: newAccType,
+      owner: newAccOwner,
     });
     setNewAccName('');
     setNewAccInst('');
@@ -656,12 +669,22 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
       <div className="card">
         <div className="card-header">
           <div>
-            <h3 className="card-title">Accounts & Real Estate</h3>
+            <h3 className="card-title">Accounts &amp; Real Estate</h3>
             <p className="card-subtitle">
-              Look up King County Assessor property valuations by address/PIN, or add manual accounts
+              Assign account owners ({ownerOptions.join(', ')}), look up King County real estate, or add manual accounts
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {selectedOwner !== 'All' && (
+              <button
+                className="btn btn-sm"
+                onClick={() => setShowAllAccountsTable((v) => !v)}
+              >
+                {showAllAccountsTable
+                  ? `Showing All (${allAccounts.length})`
+                  : `Show All (${allAccounts.length}) to Assign Owners`}
+              </button>
+            )}
             <button
               className="btn btn-primary btn-sm"
               onClick={() => {
@@ -848,6 +871,20 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
               </select>
             </div>
             <div className="field">
+              <label>Owner</label>
+              <select
+                className="select"
+                value={newAccOwner}
+                onChange={(e) => setNewAccOwner(e.target.value)}
+              >
+                {ownerOptions.map((o) => (
+                  <option key={o} value={o}>
+                    {o}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
               <label>Current Value / Balance ($)</label>
               <input
                 type="number"
@@ -870,14 +907,14 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
             <thead>
               <tr>
                 <th>Account / Property</th>
-                <th>Institution</th>
+                <th>Owner</th>
                 <th>Type</th>
                 <th className="text-right">Balance / Value</th>
                 <th />
               </tr>
             </thead>
             <tbody>
-              {state.accounts.map((acc) => {
+              {(showAllAccountsTable ? allAccounts : state.accounts).map((acc) => {
                 const isLiab = acc.type === 'credit' || acc.type === 'loan' || acc.balance < 0;
                 const isEditing = editingId === acc.id;
                 return (
@@ -891,16 +928,28 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
                           <span className="badge">Manual</span>
                         ) : null}
                       </div>
-                      {acc.propertyMeta && (
-                        <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }} className="num">
-                          {acc.propertyMeta.pin ? `PIN ${acc.propertyMeta.pin}` : ''}
-                          {acc.propertyMeta.landValue !== undefined
-                            ? ` · Land ${formatCurrency(acc.propertyMeta.landValue, true)} + Bldg ${formatCurrency(acc.propertyMeta.improvementValue || 0, true)}`
-                            : ''}
-                        </div>
-                      )}
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+                        {acc.institution}
+                        {acc.propertyMeta?.pin ? ` · PIN ${acc.propertyMeta.pin}` : ''}
+                        {acc.propertyMeta?.landValue !== undefined
+                          ? ` · Land ${formatCurrency(acc.propertyMeta.landValue, true)} + Bldg ${formatCurrency(acc.propertyMeta.improvementValue || 0, true)}`
+                          : ''}
+                      </div>
                     </td>
-                    <td className="text-muted">{acc.institution}</td>
+                    <td>
+                      <select
+                        className="cat-select"
+                        value={acc.owner || 'Howard'}
+                        onChange={(e) => onUpdateAccountOwner(acc.id, e.target.value)}
+                        aria-label={`Owner for ${acc.name}`}
+                      >
+                        {ownerOptions.map((o) => (
+                          <option key={o} value={o}>
+                            {o}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
                     <td>
                       <select
                         className="cat-select"

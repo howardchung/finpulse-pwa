@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   Download,
@@ -10,6 +10,7 @@ import {
   Settings2,
   Tags,
   TrendingUp,
+  User,
   WifiOff,
 } from 'lucide-react';
 import type {
@@ -75,9 +76,12 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
+const DEFAULT_OWNERS = ['Howard', 'Casey', 'Joint'];
+
 export const App: React.FC = () => {
   const [state, setState] = useState<AppState>(() => loadAppState());
   const [tab, setTabState] = useState<TabKey>(() => getTabFromHash());
+  const [selectedOwner, setSelectedOwner] = useState<string>('Howard');
 
   const setTab = (next: TabKey) => {
     setTabState(next);
@@ -329,9 +333,39 @@ export const App: React.FC = () => {
     }));
   };
 
+  const handleUpdateAccountOwner = (accountId: string, owner: string) => {
+    setState((prev) => ({
+      ...prev,
+      accounts: prev.accounts.map((a) => (a.id === accountId ? { ...a, owner } : a)),
+    }));
+  };
+
+  const ownerOptions = useMemo(() => {
+    const set = new Set<string>(DEFAULT_OWNERS);
+    for (const o of state.owners || []) if (o.trim()) set.add(o.trim());
+    for (const a of state.accounts) if (a.owner?.trim()) set.add(a.owner.trim());
+    return Array.from(set);
+  }, [state.owners, state.accounts]);
+
+  const scopedState = useMemo<AppState>(() => {
+    if (selectedOwner === 'All') return state;
+    const accounts = state.accounts.filter((a) => (a.owner || 'Howard') === selectedOwner);
+    const accIds = new Set(accounts.map((a) => a.id));
+    const transactions = state.transactions.filter((t) => accIds.has(t.accountId));
+    // Only use combined household snapshots when viewing All; per-person views reconstruct from their accounts
+    const allMatchOwner = accounts.length === state.accounts.length;
+    return {
+      ...state,
+      accounts,
+      transactions,
+      snapshots: allMatchOwner ? state.snapshots : [],
+    };
+  }, [state, selectedOwner]);
+
   const handleAddManualAccount = (account: Omit<Account, 'id' | 'balanceDate' | 'isManual'>) => {
     const newAcc: Account = {
       ...account,
+      owner: account.owner || (selectedOwner === 'All' ? 'Howard' : selectedOwner),
       id: `manual_${Date.now()}`,
       balanceDate: Math.floor(Date.now() / 1000),
       isManual: true,
@@ -507,6 +541,31 @@ export const App: React.FC = () => {
         <header className="topbar">
           <h1 className="topbar-title">{currentNav.label}</h1>
           <div className="topbar-actions">
+            <label
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 12,
+                color: 'var(--text-muted)',
+              }}
+            >
+              <User size={14} />
+              <select
+                className="select"
+                style={{ padding: '5px 10px', fontSize: 12, fontWeight: 600 }}
+                value={selectedOwner}
+                onChange={(e) => setSelectedOwner(e.target.value)}
+                aria-label="Filter by account owner"
+              >
+                {ownerOptions.map((o) => (
+                  <option key={o} value={o}>
+                    {o}
+                  </option>
+                ))}
+                <option value="All">All Accounts</option>
+              </select>
+            </label>
             {isOffline && (
               <span className="badge badge-amber">
                 <WifiOff size={12} /> Offline Mode
@@ -534,14 +593,14 @@ export const App: React.FC = () => {
         <main className="page-content">
           {tab === 'dashboard' && (
             <DashboardView
-              state={state}
+              state={scopedState}
               onNavigate={(k) => setTab(k as TabKey)}
               onOpenSync={() => setShowSyncModal(true)}
             />
           )}
           {tab === 'transactions' && (
             <TransactionsView
-              state={state}
+              state={scopedState}
               onCategorizeTransaction={handleCategorizeTransaction}
               onBulkCategorizeTransactions={handleBulkCategorizeTransactions}
               onApplyRuleToMerchant={handleApplyRuleToMerchant}
@@ -549,8 +608,12 @@ export const App: React.FC = () => {
           )}
           {tab === 'networth' && (
             <NetWorthView
-              state={state}
+              state={scopedState}
+              allAccounts={state.accounts}
+              ownerOptions={ownerOptions}
+              selectedOwner={selectedOwner}
               onUpdateAccountType={handleUpdateAccountType}
+              onUpdateAccountOwner={handleUpdateAccountOwner}
               onAddManualAccount={handleAddManualAccount}
               onUpdateManualAccount={handleUpdateManualAccount}
               onDeleteManualAccount={handleDeleteManualAccount}
@@ -564,15 +627,15 @@ export const App: React.FC = () => {
               }
             />
           )}
-          {tab === 'cashflow' && <CashFlowView state={state} />}
+          {tab === 'cashflow' && <CashFlowView state={scopedState} />}
           {tab === 'breakdown' && (
             <BreakdownView
-              state={state}
+              state={scopedState}
               onCategorizeTransaction={handleCategorizeTransaction}
             />
           )}
           {tab === 'tax' && (
-            <TaxEstimateView state={state} onUpdateTaxConfig={handleUpdateTaxConfig} />
+            <TaxEstimateView state={scopedState} onUpdateTaxConfig={handleUpdateTaxConfig} />
           )}
           {tab === 'categories' && (
             <CategoriesView

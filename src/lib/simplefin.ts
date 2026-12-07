@@ -106,6 +106,7 @@ export function mergeSimpleFinPayload(
           : undefined,
       balanceDate: sfAcc['balance-date'] || Math.floor(Date.now() / 1000),
       type: existing?.type || inferAccountType(sfAcc),
+      owner: existing?.owner || 'Howard',
       isManual: false,
     };
   });

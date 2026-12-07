@@ -68,6 +68,7 @@ export interface Account {
   availableBalance?: number;
   balanceDate: number;
   type: AccountType;
+  owner?: string;
   isManual?: boolean;
   propertyMeta?: PropertyMeta;
 }
@@ -160,6 +161,7 @@ export interface AppState {
   lastSyncedAt: number | null;
   syncErrors: string[];
   accounts: Account[];
+  owners?: string[];
   transactions: Transaction[];
   categories: Category[];
   rules: CategoryRule[];

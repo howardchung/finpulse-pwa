@@ -55,6 +55,7 @@ export interface PersistedAccount {
   availableBalance?: number;
   balanceDate: number;
   type: string;
+  owner?: string;
   isManual?: boolean;
   propertyMeta?: Record<string, unknown>;
 }
@@ -243,6 +244,7 @@ export function mergeSimpleFinPayloadOnServer(
       availableBalance: avail !== undefined && Number.isFinite(avail) ? avail : undefined,
       balanceDate: sfAcc['balance-date'] || Math.floor(syncedAt / 1000),
       type: existing?.type || inferAccountTypeServer(sfAcc.name || '', orgName, balance),
+      owner: existing?.owner || 'Howard',
       isManual: false,
     };
   });
