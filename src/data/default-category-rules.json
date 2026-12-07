@@ -51,6 +51,7 @@
   { "pattern": "trader joe", "categoryId": "groceries" },
   { "pattern": "whole foods", "categoryId": "groceries" },
   { "pattern": "costco", "categoryId": "groceries" },
+  { "pattern": "safeway fuel", "categoryId": "transport" },
   { "pattern": "safeway", "categoryId": "groceries" },
   { "pattern": "kroger", "categoryId": "groceries" },
   { "pattern": "qfc", "categoryId": "groceries" },
