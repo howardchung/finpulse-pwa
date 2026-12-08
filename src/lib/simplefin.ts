@@ -95,9 +95,13 @@ export function mergeSimpleFinPayload(
       const payee = sfTx.payee || '';
       const merchant = normalizeMerchant(description, payee);
 
-      const categoryId = existing?.manualCategory
-        ? existing.categoryId
-        : matchCategory({ description, payee, merchant, amount }, prev.rules);
+      const overrideCat = prev.categoryOverrides?.[id];
+      const isManual = Boolean(overrideCat || existing?.manualCategory);
+      const categoryId = overrideCat
+        ? overrideCat
+        : existing?.manualCategory
+          ? existing.categoryId
+          : matchCategory({ description, payee, merchant, amount }, prev.rules);
 
       txMap.set(id, {
         id,
@@ -112,7 +116,7 @@ export function mergeSimpleFinPayload(
         memo: sfTx.memo,
         pending: Boolean(sfTx.pending),
         categoryId,
-        manualCategory: existing?.manualCategory,
+        manualCategory: isManual || undefined,
       });
     }
   }

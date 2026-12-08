@@ -1,7 +1,21 @@
-import type { AppState } from '../types';
+import type { AppState, SyncedState, UserState } from '../types';
 import { createDemoState } from './demoData';
 import { buildNetWorthSeries, computeMonthlyCashFlow } from './analytics';
-import { isGitHubConfigured, pullGitHubJson, pushGitHubState } from './githubClient';
+import {
+  isGitHubConfigured,
+  LEGACY_STATE_FILE,
+  pullGitHubJson,
+  pushGitHubUserState,
+  SYNCED_DATA_FILE,
+  USER_DATA_FILE,
+} from './githubClient';
+import {
+  composeAppState,
+  createDefaultUserState,
+  extractCategoryOverrides,
+  extractSyncedState,
+  extractUserState,
+} from './stateSplit';
 
 const STORAGE_KEY = 'finpulse_pwa_state_v1';
 
@@ -14,6 +28,9 @@ export function loadAppState(): AppState {
     const parsed = JSON.parse(raw) as AppState;
     if (!parsed || !Array.isArray(parsed.accounts) || !Array.isArray(parsed.categories)) {
       return createDemoState();
+    }
+    if (!parsed.categoryOverrides) {
+      parsed.categoryOverrides = extractCategoryOverrides(parsed);
     }
     return parsed;
   } catch {
@@ -29,22 +46,62 @@ export function saveAppState(state: AppState): void {
   }
 }
 
-export async function fetchServerState(): Promise<{
+export interface ServerStateResult {
   exists: boolean;
   state: AppState | null;
   revision?: number;
-}> {
+  syncedRevision?: number;
+  needsUserSeed?: boolean;
+}
+
+export async function fetchServerState(): Promise<ServerStateResult> {
   if (!isGitHubConfigured()) {
     throw new Error('GitHub sync not configured');
   }
-  const pulled = await pullGitHubJson<AppState & { revision?: number }>('state.json');
-  if (!pulled?.data) {
+
+  const [syncedPull, userPull] = await Promise.all([
+    pullGitHubJson<SyncedState>(SYNCED_DATA_FILE),
+    pullGitHubJson<UserState>(USER_DATA_FILE),
+  ]);
+
+  let syncedData: SyncedState | null = syncedPull?.data ?? null;
+  let userData: UserState | null = userPull?.data ?? null;
+
+  // Seamless migration fallback: if either split file doesn't exist yet, read legacy state.json
+  if (!syncedData || !userData) {
+    const legacyPull = await pullGitHubJson<AppState & { revision?: number }>(LEGACY_STATE_FILE);
+    if (legacyPull?.data) {
+      if (!syncedData) {
+        syncedData = extractSyncedState(legacyPull.data);
+      }
+      if (!userData) {
+        userData = extractUserState(legacyPull.data);
+      }
+    }
+  }
+
+  if (!syncedData && !userData) {
     return { exists: false, state: null };
   }
+
+  const effectiveSynced: SyncedState = syncedData ?? {
+    version: 1,
+    demoMode: false,
+    lastSyncedAt: null,
+    syncErrors: [],
+    accounts: [],
+    transactions: [],
+    snapshots: [],
+  };
+  const effectiveUser: UserState = userData ?? createDefaultUserState();
+
+  const composed = composeAppState(effectiveSynced, effectiveUser);
   return {
     exists: true,
-    state: pulled.data,
-    revision: typeof pulled.data.revision === 'number' ? pulled.data.revision : 0,
+    state: composed,
+    revision: typeof userPull?.data?.revision === 'number' ? userPull.data.revision : 0,
+    syncedRevision: typeof syncedPull?.data?.revision === 'number' ? syncedPull.data.revision : 0,
+    needsUserSeed: !userPull?.data,
   };
 }
 
@@ -52,7 +109,7 @@ export async function saveServerState(
   state: AppState,
   baseRevision?: number
 ): Promise<{ ok: boolean; merged: boolean; revision: number; state?: AppState }> {
-  return pushGitHubState(state, baseRevision);
+  return pushGitHubUserState(extractUserState(state), baseRevision);
 }
 
 export async function fetchSp500YtdFromGitHub<T = unknown>(): Promise<T> {
@@ -195,7 +252,7 @@ export function parseImportedState(rawJson: string, currentAccessUrl: string): A
     throw new Error('Invalid FinPulse backup file. Expected accounts, transactions, and categories.');
   }
   const base = createDemoState();
-  return {
+  const merged: AppState = {
     ...base,
     ...parsed,
     // Keep existing SimpleFIN Access URL unless backup explicitly includes one
@@ -205,4 +262,6 @@ export function parseImportedState(rawJson: string, currentAccessUrl: string): A
     syncErrors: [],
     taxConfig: { ...base.taxConfig, ...(parsed.taxConfig || {}) },
   };
+  merged.categoryOverrides = extractCategoryOverrides(merged);
+  return merged;
 }

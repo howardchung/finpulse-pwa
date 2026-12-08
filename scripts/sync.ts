@@ -181,6 +181,36 @@ export interface PersistedSnapshot {
   source: 'sync' | 'manual' | 'reconstructed';
 }
 
+export interface PersistedAccountOverride {
+  type?: string;
+  owner?: string;
+}
+
+export interface PersistedSyncedState {
+  version: number;
+  revision?: number;
+  demoMode: boolean;
+  lastSyncedAt: number | null;
+  syncErrors: string[];
+  accounts: PersistedAccount[];
+  transactions: PersistedTransaction[];
+  snapshots: PersistedSnapshot[];
+}
+
+export interface PersistedUserState {
+  version: number;
+  revision?: number;
+  backgroundSyncEnabled?: boolean;
+  owners?: string[];
+  categories?: Array<Record<string, unknown>>;
+  rules?: PersistedRule[];
+  categoryOverrides?: Record<string, string>;
+  accountOverrides?: Record<string, PersistedAccountOverride>;
+  manualAccounts?: PersistedAccount[];
+  manualSnapshots?: PersistedSnapshot[];
+  taxConfig?: Record<string, unknown>;
+}
+
 export interface PersistedAppState {
   version: number;
   accessUrl: string;
@@ -192,6 +222,7 @@ export interface PersistedAppState {
   transactions: PersistedTransaction[];
   categories: Array<Record<string, unknown>>;
   rules: PersistedRule[];
+  categoryOverrides?: Record<string, string>;
   snapshots: PersistedSnapshot[];
   taxConfig: Record<string, unknown>;
 }
@@ -430,6 +461,250 @@ export function mergeSimpleFinPayloadOnServer(
     accounts: allAccounts,
     transactions: allTransactions,
     snapshots,
+  };
+}
+
+export interface SplitSyncResult extends BackgroundSyncResult {
+  nextSyncedState?: PersistedSyncedState;
+}
+
+/**
+ * Extracts a clean `PersistedSyncedState` from a legacy monolithic `state.json`.
+ */
+export function extractSyncedFromLegacyState(
+  legacy: PersistedAppState & { revision?: number }
+): PersistedSyncedState {
+  return {
+    version: legacy.version || 1,
+    revision: typeof legacy.revision === 'number' ? legacy.revision : 0,
+    demoMode: Boolean(legacy.demoMode),
+    lastSyncedAt: legacy.lastSyncedAt ?? null,
+    syncErrors: Array.isArray(legacy.syncErrors) ? legacy.syncErrors : [],
+    accounts: (legacy.accounts || []).filter((a) => !a.isManual),
+    transactions: (legacy.transactions || []).map((tx) => {
+      const clean: PersistedTransaction = { ...tx };
+      delete clean.manualCategory;
+      return clean;
+    }),
+    snapshots: (legacy.snapshots || []).filter((s) => s.source !== 'manual'),
+  };
+}
+
+/**
+ * Extracts read-only user hints (`manualAccounts`, `accountOverrides`, `rules`,
+ * `backgroundSyncEnabled`) from a legacy monolithic `state.json` when `user.json`
+ * does not exist yet.
+ */
+export function extractUserHintFromLegacyState(
+  legacy: PersistedAppState
+): PersistedUserState {
+  const accountOverrides: Record<string, PersistedAccountOverride> = {};
+  for (const acc of legacy.accounts || []) {
+    if (!acc.isManual) {
+      accountOverrides[acc.id] = {
+        type: acc.type,
+        owner: acc.owner || 'Howard',
+      };
+    }
+  }
+  return {
+    version: legacy.version || 1,
+    backgroundSyncEnabled: legacy.backgroundSyncEnabled,
+    rules: Array.isArray(legacy.rules) ? legacy.rules : [],
+    accountOverrides,
+    manualAccounts: (legacy.accounts || []).filter((a) => a.isManual),
+    manualSnapshots: (legacy.snapshots || []).filter((s) => s.source === 'manual'),
+  };
+}
+
+/**
+ * Merges a SimpleFIN payload into `PersistedSyncedState` (`synced.json`),
+ * using read-only `userHint` (`user.json`) for manual accounts and custom
+ * account types when computing today's Net Worth snapshot.
+ */
+export function mergeSimpleFinIntoSyncedState(
+  prev: PersistedSyncedState,
+  payload: SimpleFinPayload,
+  syncedAt: number,
+  userHint?: PersistedUserState | null
+): PersistedSyncedState {
+  const existingAccMap = new Map((prev.accounts || []).map((a) => [a.id, a]));
+  const accountOverrides = userHint?.accountOverrides || {};
+
+  const syncedAccounts: PersistedAccount[] = payload.accounts.map((sfAcc) => {
+    const existing = existingAccMap.get(sfAcc.id);
+    const balance = Number(sfAcc.balance || 0);
+    const avail =
+      sfAcc['available-balance'] !== undefined ? Number(sfAcc['available-balance']) : undefined;
+    const orgName = sfAcc.org?.name || sfAcc.org?.domain || 'SimpleFIN Institution';
+
+    return {
+      id: sfAcc.id,
+      name: sfAcc.name || 'Unnamed Account',
+      institution: orgName,
+      currency: sfAcc.currency || 'USD',
+      balance: Number.isFinite(balance) ? balance : 0,
+      availableBalance: avail !== undefined && Number.isFinite(avail) ? avail : undefined,
+      balanceDate: sfAcc['balance-date'] || Math.floor(syncedAt / 1000),
+      type: existing?.type || inferAccountTypeServer(sfAcc.name || '', orgName, balance),
+      owner: existing?.owner || 'Howard',
+      isManual: false,
+    };
+  });
+
+  const txMap = new Map<string, PersistedTransaction>();
+  if (!prev.demoMode) {
+    for (const tx of prev.transactions || []) {
+      const clean: PersistedTransaction = { ...tx };
+      delete clean.manualCategory;
+      txMap.set(tx.id, clean);
+    }
+  }
+
+  const userRules = userHint?.rules || [];
+
+  for (const sfAcc of payload.accounts) {
+    for (const sfTx of sfAcc.transactions || []) {
+      const id = `${sfAcc.id}:${sfTx.id}`;
+      const amount = Number(sfTx.amount || 0);
+      const ts = sfTx.transacted_at || sfTx.posted || Math.floor(syncedAt / 1000);
+      const description = sfTx.description || sfTx.payee || 'Transaction';
+      const payee = sfTx.payee || '';
+      const merchant = normalizeMerchantServer(description, payee);
+      const categoryId = matchCategoryServer({ description, payee, merchant, amount }, userRules);
+
+      txMap.set(id, {
+        id,
+        accountId: sfAcc.id,
+        accountName: sfAcc.name || 'Account',
+        date: unixToIsoDate(ts),
+        timestamp: ts,
+        amount: Number.isFinite(amount) ? amount : 0,
+        description,
+        payee,
+        merchant,
+        memo: sfTx.memo,
+        pending: Boolean(sfTx.pending),
+        categoryId,
+      });
+    }
+  }
+
+  const allTransactions = Array.from(txMap.values()).sort((a, b) => b.timestamp - a.timestamp);
+
+  // Compute today's Net Worth snapshot including user's manual accounts & account type overrides
+  const accountsForSnapshot: PersistedAccount[] = [
+    ...syncedAccounts.map((a) => ({
+      ...a,
+      type: accountOverrides[a.id]?.type || a.type,
+    })),
+    ...(userHint?.manualAccounts || []),
+  ];
+
+  let assets = 0;
+  let liabilities = 0;
+  for (const acc of accountsForSnapshot) {
+    const isLiab = acc.type === 'credit' || acc.type === 'loan' || acc.balance < 0;
+    if (isLiab) liabilities += Math.abs(acc.balance);
+    else assets += acc.balance;
+  }
+  assets = Math.round(assets * 100) / 100;
+  liabilities = Math.round(liabilities * 100) / 100;
+  const netWorth = Math.round((assets - liabilities) * 100) / 100;
+
+  const today = new Date(syncedAt);
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+
+  const investmentsTotal =
+    Math.round(
+      accountsForSnapshot
+        .filter((a) => a.type === 'investment')
+        .reduce((s, a) => s + a.balance, 0) * 100
+    ) / 100;
+
+  const snapshots = prev.demoMode
+    ? []
+    : (prev.snapshots || []).filter((s) => s.source !== 'manual' && s.date !== todayStr);
+  snapshots.push({
+    date: todayStr,
+    assets,
+    liabilities,
+    netWorth,
+    investments: investmentsTotal,
+    source: 'sync',
+  });
+  snapshots.sort((a, b) => a.date.localeCompare(b.date));
+
+  const syncErrors: string[] = [
+    ...(payload.errors || []),
+    ...(payload.errlist || []).map((e) => e.msg || e.code || 'Sync error'),
+  ];
+
+  return {
+    version: prev.version || 1,
+    demoMode: false,
+    lastSyncedAt: syncedAt,
+    syncErrors,
+    accounts: syncedAccounts,
+    transactions: allTransactions,
+    snapshots,
+  };
+}
+
+export async function runSimpleFinSyncOnSplitState(
+  prevSynced: PersistedSyncedState,
+  {
+    userHint,
+    fallbackAccessUrl = '',
+    buildRequest,
+    fetchImpl = fetch,
+    daysBack = 90,
+  }: {
+    userHint?: PersistedUserState | null;
+    fallbackAccessUrl?: string;
+    buildRequest: (
+      accessUrl: string,
+      opts: { startDate?: number; pending?: boolean }
+    ) => { url: string; headers: Record<string, string> };
+    fetchImpl?: typeof fetch;
+    daysBack?: number;
+  }
+): Promise<SplitSyncResult> {
+  const accessUrl = (process.env.SIMPLEFIN_ACCESS_URL || fallbackAccessUrl || '').trim();
+  if (!accessUrl) {
+    return { skipped: true, reason: 'No SimpleFIN Access URL configured' };
+  }
+  if (userHint?.backgroundSyncEnabled === false) {
+    return { skipped: true, reason: 'Background sync is paused' };
+  }
+
+  const startDate = Math.floor(Date.now() / 1000) - daysBack * 86400;
+  const { url, headers } = buildRequest(accessUrl, { startDate, pending: true });
+
+  const res = await fetchImpl(url, { method: 'GET', headers });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`SimpleFIN background sync failed (HTTP ${res.status}): ${text.slice(0, 160)}`);
+  }
+
+  const payload = (await res.json()) as SimpleFinPayload;
+  const syncedAt = Date.now();
+  const nextSyncedState = mergeSimpleFinIntoSyncedState(
+    prevSynced,
+    {
+      accounts: Array.isArray(payload.accounts) ? payload.accounts : [],
+      errors: Array.isArray(payload.errors) ? payload.errors : [],
+      errlist: Array.isArray(payload.errlist) ? payload.errlist : [],
+    },
+    syncedAt,
+    userHint
+  );
+
+  return {
+    accountsCount: nextSyncedState.accounts.length,
+    transactionsCount: nextSyncedState.transactions.length,
+    syncedAt,
+    nextSyncedState,
   };
 }
 

@@ -1,4 +1,4 @@
-import type { AppState } from '../types';
+import type { AppState, UserState } from '../types';
 
 const GITHUB_CONFIG_KEY = 'finpulse_github_config_v1';
 
@@ -198,7 +198,15 @@ function githubHeaders(token: string): Record<string, string> {
   };
 }
 
-let cachedStateSha: string | null = null;
+export const SYNCED_DATA_FILE = 'synced.json';
+export const USER_DATA_FILE = 'user.json';
+export const LEGACY_STATE_FILE = 'state.json';
+
+const cachedFileShas = new Map<string, string>();
+
+export function clearCachedGitHubShas(): void {
+  cachedFileShas.clear();
+}
 
 export async function pullGitHubJson<T>(
   filePath: string,
@@ -216,6 +224,7 @@ export async function pullGitHubJson<T>(
   });
 
   if (res.status === 404) {
+    cachedFileShas.delete(filePath);
     return null;
   }
   if (!res.ok) {
@@ -229,33 +238,33 @@ export async function pullGitHubJson<T>(
   }
 
   const data = JSON.parse(decodeBase64Utf8(payload.content)) as T;
-  if (filePath === 'state.json') {
-    cachedStateSha = payload.sha;
-  }
+  cachedFileShas.set(filePath, payload.sha);
   return { data, sha: payload.sha };
 }
 
-export async function pushGitHubState(
-  state: AppState,
+async function pushGitHubJsonFile<T extends { revision?: number }>(
+  filePath: string,
+  payload: T,
+  commitMessage: string,
   baseRevision?: number,
   config = loadGitHubConfig()
-): Promise<{ ok: boolean; merged: boolean; revision: number; state?: AppState }> {
+): Promise<{ ok: boolean; merged: boolean; revision: number }> {
   if (!isGitHubConfigured(config)) {
     throw new Error('GitHub data connection is not configured.');
   }
 
   const nextRevision = (typeof baseRevision === 'number' ? baseRevision : 0) + 1;
-  const payloadToWrite = { ...state, revision: nextRevision };
+  const payloadToWrite: T = { ...payload, revision: nextRevision };
 
   const attemptPut = async (sha: string | null) => {
     const body: Record<string, unknown> = {
-      message: 'Update FinPulse state from PWA',
+      message: commitMessage,
       content: encodeBase64Utf8(JSON.stringify(payloadToWrite, null, 2)),
       branch: config.branch,
     };
     if (sha) body.sha = sha;
 
-    const url = `https://api.github.com/repos/${config.repo}/contents/state.json`;
+    const url = `https://api.github.com/repos/${config.repo}/contents/${encodeURIComponent(filePath)}`;
     return fetch(url, {
       method: 'PUT',
       headers: {
@@ -266,18 +275,18 @@ export async function pushGitHubState(
     });
   };
 
-  if (!cachedStateSha) {
+  if (!cachedFileShas.has(filePath)) {
     try {
-      await pullGitHubJson<AppState>('state.json', config);
+      await pullGitHubJson<T>(filePath, config);
     } catch {
       // File may not exist yet
     }
   }
 
-  let res = await attemptPut(cachedStateSha);
+  let res = await attemptPut(cachedFileShas.get(filePath) || null);
   if (res.status === 409) {
     // Refresh SHA once and retry
-    const latest = await pullGitHubJson<AppState & { revision?: number }>('state.json', config);
+    const latest = await pullGitHubJson<T>(filePath, config);
     const latestRev = typeof latest?.data?.revision === 'number' ? latest.data.revision : nextRevision;
     payloadToWrite.revision = Math.max(nextRevision, latestRev + 1);
     res = await attemptPut(latest?.sha || null);
@@ -290,14 +299,42 @@ export async function pushGitHubState(
 
   const saved = (await res.json()) as { content?: { sha?: string } };
   if (saved.content?.sha) {
-    cachedStateSha = saved.content.sha;
+    cachedFileShas.set(filePath, saved.content.sha);
   }
 
   return {
     ok: true,
     merged: false,
-    revision: payloadToWrite.revision,
+    revision: payloadToWrite.revision ?? nextRevision,
   };
+}
+
+export async function pushGitHubUserState(
+  userState: UserState,
+  baseRevision?: number,
+  config = loadGitHubConfig()
+): Promise<{ ok: boolean; merged: boolean; revision: number }> {
+  return pushGitHubJsonFile(
+    USER_DATA_FILE,
+    userState,
+    'Update FinPulse user settings & overrides from PWA',
+    baseRevision,
+    config
+  );
+}
+
+export async function pushGitHubState(
+  state: AppState,
+  baseRevision?: number,
+  config = loadGitHubConfig()
+): Promise<{ ok: boolean; merged: boolean; revision: number; state?: AppState }> {
+  return pushGitHubJsonFile(
+    LEGACY_STATE_FILE,
+    state as AppState & { revision?: number },
+    'Update FinPulse state from PWA',
+    baseRevision,
+    config
+  );
 }
 
 export async function triggerGitHubRefreshWorkflow(

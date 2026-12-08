@@ -30,7 +30,7 @@ import {
 } from './lib/storage';
 import { createDemoState } from './lib/demoData';
 import { hydrateGitHubConfigFromLocation, isGitHubConfigured } from './lib/githubClient';
-import { matchCategory } from './lib/categories';
+import { extractCategoryOverrides, replayCategorization } from './lib/stateSplit';
 import { formatRelativeTime } from './lib/format';
 import { DashboardView } from './components/DashboardView';
 import { TransactionsView } from './components/TransactionsView';
@@ -141,6 +141,7 @@ export const App: React.FC = () => {
   const hydratedFromServerRef = useRef(false);
   const skipNextServerSaveRef = useRef(false);
   const serverRevisionRef = useRef<number | undefined>(undefined);
+  const syncedRevisionRef = useRef<number | undefined>(undefined);
   const pendingSaveRef = useRef<AppState | null>(null);
   const saveTimerRef = useRef<number | null>(null);
 
@@ -177,12 +178,22 @@ export const App: React.FC = () => {
         hydratedFromServerRef.current = true;
         if (res.exists && res.state) {
           serverRevisionRef.current = res.revision;
+          syncedRevisionRef.current = res.syncedRevision;
           skipNextServerSaveRef.current = true;
           setState(res.state);
           saveAppState(res.state);
-          setServerSyncStatus('saved');
+          if (res.needsUserSeed) {
+            // One-time migration: persist user.json extracted from legacy state.json
+            try {
+              const seeded = await saveServerState(res.state, res.revision);
+              serverRevisionRef.current = seeded.revision;
+            } catch {
+              // Non-fatal: will seed on next edit
+            }
+          }
+          if (!cancelled) setServerSyncStatus('saved');
         } else {
-          // Seed server with current local state
+          // Seed user.json with current local state
           const saved = await saveServerState(state);
           serverRevisionRef.current = saved.revision;
           if (!cancelled) setServerSyncStatus('saved');
@@ -212,13 +223,15 @@ export const App: React.FC = () => {
       }
       try {
         const res = await fetchServerState();
-        if (
-          res.exists &&
-          res.state &&
+        const userChanged =
           typeof res.revision === 'number' &&
-          (serverRevisionRef.current === undefined || res.revision > serverRevisionRef.current)
-        ) {
+          (serverRevisionRef.current === undefined || res.revision > serverRevisionRef.current);
+        const syncedChanged =
+          typeof res.syncedRevision === 'number' &&
+          (syncedRevisionRef.current === undefined || res.syncedRevision > syncedRevisionRef.current);
+        if (res.exists && res.state && (userChanged || syncedChanged)) {
           serverRevisionRef.current = res.revision;
+          syncedRevisionRef.current = res.syncedRevision;
           skipNextServerSaveRef.current = true;
           setState(res.state);
           saveAppState(res.state);
@@ -307,6 +320,7 @@ export const App: React.FC = () => {
     hydratedFromServerRef.current = true;
     if (res.exists && res.state) {
       serverRevisionRef.current = res.revision;
+      syncedRevisionRef.current = res.syncedRevision;
       skipNextServerSaveRef.current = true;
       setState(res.state);
       saveAppState(res.state);
@@ -330,12 +344,19 @@ export const App: React.FC = () => {
   };
 
   const handleCategorizeTransaction = (txId: string, categoryId: string) => {
-    setState((prev) => ({
-      ...prev,
-      transactions: prev.transactions.map((t) =>
-        t.id === txId ? { ...t, categoryId, manualCategory: true } : t
-      ),
-    }));
+    setState((prev) => {
+      const nextOverrides = {
+        ...extractCategoryOverrides(prev),
+        [txId]: categoryId,
+      };
+      return {
+        ...prev,
+        categoryOverrides: nextOverrides,
+        transactions: prev.transactions.map((t) =>
+          t.id === txId ? { ...t, categoryId, manualCategory: true } : t
+        ),
+      };
+    });
   };
 
   const handleBulkCategorizeTransactions = (
@@ -346,12 +367,19 @@ export const App: React.FC = () => {
     if (txIds.length === 0) return;
     const idSet = new Set(txIds);
     setState((prev) => {
+      const nextOverrides = { ...extractCategoryOverrides(prev) };
       let nextRules = prev.rules;
+
       if (saveMerchantRules) {
         const merchants = new Set<string>();
         for (const tx of prev.transactions) {
-          if (idSet.has(tx.id) && tx.merchant) {
-            merchants.add(tx.merchant);
+          if (idSet.has(tx.id)) {
+            if (tx.merchant) {
+              merchants.add(tx.merchant);
+              delete nextOverrides[tx.id];
+            } else {
+              nextOverrides[tx.id] = categoryId;
+            }
           }
         }
         nextRules = [...prev.rules];
@@ -369,11 +397,21 @@ export const App: React.FC = () => {
             });
           }
         }
+        return {
+          ...prev,
+          rules: nextRules,
+          categoryOverrides: nextOverrides,
+          transactions: replayCategorization(prev.transactions, nextRules, nextOverrides),
+        };
       }
 
+      for (const txId of idSet) {
+        nextOverrides[txId] = categoryId;
+      }
       return {
         ...prev,
         rules: nextRules,
+        categoryOverrides: nextOverrides,
         transactions: prev.transactions.map((t) =>
           idSet.has(t.id) ? { ...t, categoryId, manualCategory: true } : t
         ),
@@ -399,12 +437,19 @@ export const App: React.FC = () => {
             ...prev.rules,
           ];
 
+      // Clear per-transaction overrides for this merchant so the rule governs them
+      const nextOverrides = { ...extractCategoryOverrides(prev) };
+      for (const tx of prev.transactions) {
+        if (tx.merchant.toLowerCase() === lower) {
+          delete nextOverrides[tx.id];
+        }
+      }
+
       return {
         ...prev,
         rules: nextRules,
-        transactions: prev.transactions.map((t) =>
-          t.merchant.toLowerCase() === lower ? { ...t, categoryId, manualCategory: true } : t
-        ),
+        categoryOverrides: nextOverrides,
+        transactions: replayCategorization(prev.transactions, nextRules, nextOverrides),
       };
     });
   };
@@ -514,13 +559,25 @@ export const App: React.FC = () => {
   };
 
   const handleDeleteCategory = (categoryId: string) => {
-    setState((prev) => ({
-      ...prev,
-      categories: prev.categories.filter((c) => c.id !== categoryId),
-      transactions: prev.transactions.map((t) =>
+    setState((prev) => {
+      const nextOverrides = { ...extractCategoryOverrides(prev) };
+      for (const [txId, catId] of Object.entries(nextOverrides)) {
+        if (catId === categoryId) {
+          delete nextOverrides[txId];
+        }
+      }
+      const nextRules = prev.rules.filter((r) => r.categoryId !== categoryId);
+      const replayed = replayCategorization(prev.transactions, nextRules, nextOverrides).map((t) =>
         t.categoryId === categoryId ? { ...t, categoryId: 'uncategorized' } : t
-      ),
-    }));
+      );
+      return {
+        ...prev,
+        categories: prev.categories.filter((c) => c.id !== categoryId),
+        rules: nextRules,
+        categoryOverrides: nextOverrides,
+        transactions: replayed,
+      };
+    });
   };
 
   const handleAddRule = (rule: Omit<CategoryRule, 'id'>) => {
@@ -540,16 +597,14 @@ export const App: React.FC = () => {
   const handleRerunAutoCategorize = () => {
     let updated = 0;
     setState((prev) => {
-      const nextTxs = prev.transactions.map((t) => {
-        if (t.manualCategory) return t;
-        const matched = matchCategory(t, prev.rules);
-        if (matched !== t.categoryId) {
+      const overrides = extractCategoryOverrides(prev);
+      const nextTxs = replayCategorization(prev.transactions, prev.rules, overrides);
+      for (let i = 0; i < prev.transactions.length; i++) {
+        if (nextTxs[i].categoryId !== prev.transactions[i].categoryId) {
           updated++;
-          return { ...t, categoryId: matched };
         }
-        return t;
-      });
-      return { ...prev, transactions: nextTxs };
+      }
+      return { ...prev, categoryOverrides: overrides, transactions: nextTxs };
     });
     return updated;
   };

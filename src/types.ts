@@ -153,6 +153,46 @@ export interface TaxConfig {
   withholdingAndPaid: number;
 }
 
+export interface AccountOverride {
+  type?: AccountType;
+  owner?: string;
+}
+
+/**
+ * Raw SimpleFIN-synced data stored in `synced.json` on the GitHub `data` branch.
+ * Written exclusively by the daily GitHub Actions refresh job.
+ */
+export interface SyncedState {
+  version: number;
+  revision?: number;
+  demoMode: boolean;
+  lastSyncedAt: number | null;
+  syncErrors: string[];
+  accounts: Account[];
+  transactions: Transaction[];
+  snapshots: NetWorthSnapshot[];
+}
+
+/**
+ * User-authored settings, overrides, rules, and manual entries stored in `user.json`
+ * on the GitHub `data` branch. Written exclusively by the PWA.
+ */
+export interface UserState {
+  version: number;
+  revision?: number;
+  backgroundSyncEnabled?: boolean;
+  owners?: string[];
+  categories: Category[];
+  rules: CategoryRule[];
+  categoryOverrides: Record<string, string>; // txId -> categoryId
+  accountOverrides: Record<string, AccountOverride>; // syncedAccountId -> { type, owner }
+  manualAccounts: Account[];
+  manualSnapshots: NetWorthSnapshot[];
+  investmentYtdStartBalance?: number;
+  investmentYtdContributions?: number;
+  taxConfig: TaxConfig;
+}
+
 export interface AppState {
   version: number;
   accessUrl: string;
@@ -165,6 +205,7 @@ export interface AppState {
   transactions: Transaction[];
   categories: Category[];
   rules: CategoryRule[];
+  categoryOverrides?: Record<string, string>;
   snapshots: NetWorthSnapshot[];
   investmentYtdStartBalance?: number;
   investmentYtdContributions?: number;

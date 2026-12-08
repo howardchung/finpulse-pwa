@@ -18,8 +18,15 @@ import { createDemoState } from '../lib/demoData';
 import { extractGitHubConfigFromUrl } from '../lib/githubClient';
 import { buildKingCountyWhereClause } from '../lib/property';
 import {
+  composeAppState,
+  extractSyncedState,
+  extractUserState,
+  replayCategorization,
+} from '../lib/stateSplit';
+import {
   buildSimpleFinAccountsRequest,
   decodeSetupToken,
+  mergeSimpleFinIntoSyncedState,
   runSimpleFinSyncOnState,
   validateHttpsUrl,
 } from '../../scripts/sync';
@@ -475,5 +482,138 @@ describe('GitHub Actions refresh & conflict merge', () => {
     expect(fromBareHash.found).toBe(true);
     expect(fromBareHash.token).toBe('github_pat_bare');
     expect(fromBareHash.cleanedHash).toBe('');
+  });
+});
+
+describe('Two-file split (synced.json + user.json)', () => {
+  it('migrates legacy state into SyncedState + UserState and replays manual categoryOverrides', () => {
+    const demo = createDemoState(new Date('2026-06-15T12:00:00Z'));
+    const tx0 = demo.transactions[0];
+    const tx1 = demo.transactions[1];
+    const legacy = {
+      ...demo,
+      demoMode: false,
+      accounts: [
+        ...demo.accounts.map((a, idx) =>
+          idx === 0 ? { ...a, owner: 'Casey', type: 'savings' as const } : a
+        ),
+        {
+          id: 'manual_home_1',
+          name: 'Primary Residence',
+          institution: 'Manual',
+          currency: 'USD',
+          balance: 750000,
+          balanceDate: 1700000000,
+          type: 'real_estate' as const,
+          owner: 'Howard',
+          isManual: true,
+        },
+      ],
+      rules: [
+        { id: 'r1', pattern: tx1.merchant, categoryId: 'business_exp', matchField: 'merchant' as const },
+      ],
+      transactions: demo.transactions.map((t) =>
+        t.id === tx0.id ? { ...t, categoryId: 'charity', manualCategory: true } : t
+      ),
+      snapshots: [
+        ...demo.snapshots,
+        { date: '2025-01-01', assets: 100000, liabilities: 0, netWorth: 100000, source: 'manual' as const },
+      ],
+    };
+
+    const synced = extractSyncedState(legacy);
+    const user = extractUserState(legacy);
+
+    // synced.json should not contain manual accounts, manual snapshots, or inline manualCategory flags
+    expect(synced.accounts.some((a) => a.isManual)).toBe(false);
+    expect(synced.snapshots.some((s) => s.source === 'manual')).toBe(false);
+    expect(synced.transactions.some((t) => t.manualCategory)).toBe(false);
+
+    // user.json should capture categoryOverrides, accountOverrides, manualAccounts, manualSnapshots
+    expect(user.categoryOverrides[tx0.id]).toBe('charity');
+    expect(user.accountOverrides[demo.accounts[0].id]).toEqual({ type: 'savings', owner: 'Casey' });
+    expect(user.manualAccounts.map((a) => a.id)).toEqual(['manual_home_1']);
+    expect(user.manualSnapshots.map((s) => s.date)).toEqual(['2025-01-01']);
+
+    // Replaying user.json over synced.json restores everything deterministically
+    const composed = composeAppState(synced, user);
+    const replayedTx0 = composed.transactions.find((t) => t.id === tx0.id);
+    const replayedTx1 = composed.transactions.find((t) => t.id === tx1.id);
+    expect(replayedTx0?.categoryId).toBe('charity');
+    expect(replayedTx0?.manualCategory).toBe(true);
+    expect(replayedTx1?.categoryId).toBe('business_exp');
+    expect(replayedTx1?.manualCategory).toBeUndefined();
+
+    const firstAcc = composed.accounts.find((a) => a.id === demo.accounts[0].id);
+    expect(firstAcc?.owner).toBe('Casey');
+    expect(firstAcc?.type).toBe('savings');
+    expect(composed.accounts.some((a) => a.id === 'manual_home_1')).toBe(true);
+    expect(composed.snapshots.some((s) => s.date === '2025-01-01' && s.source === 'manual')).toBe(true);
+  });
+
+  it('replayCategorization clears manualCategory when an override is removed', () => {
+    const demo = createDemoState(new Date('2026-06-15T12:00:00Z'));
+    const tx = { ...demo.transactions[0], categoryId: 'charity', manualCategory: true };
+    const replayed = replayCategorization([tx], [], {});
+    expect(replayed[0].manualCategory).toBeUndefined();
+    expect(replayed[0].categoryId).toBe(matchCategory(tx, []));
+  });
+
+  it('mergeSimpleFinIntoSyncedState keeps synced.json clean while including manual accounts in net worth snapshot', () => {
+    const syncedAt = new Date('2026-06-15T12:00:00Z').getTime();
+    const nextSynced = mergeSimpleFinIntoSyncedState(
+      {
+        version: 1,
+        demoMode: false,
+        lastSyncedAt: null,
+        syncErrors: [],
+        accounts: [],
+        transactions: [],
+        snapshots: [],
+      },
+      {
+        accounts: [
+          {
+            id: 'acc_chk',
+            name: 'Checking',
+            currency: 'USD',
+            balance: '10000.00',
+            org: { name: 'Bank' },
+            transactions: [
+              {
+                id: 'tx_1',
+                posted: Math.floor(syncedAt / 1000),
+                amount: '-25.00',
+                description: 'STARBUCKS #123',
+              },
+            ],
+          },
+        ],
+      },
+      syncedAt,
+      {
+        version: 1,
+        manualAccounts: [
+          {
+            id: 'manual_house',
+            name: 'Home',
+            institution: 'Manual',
+            currency: 'USD',
+            balance: 500000,
+            balanceDate: Math.floor(syncedAt / 1000),
+            type: 'real_estate',
+            isManual: true,
+          },
+        ],
+      }
+    );
+
+    // synced.json has only the SimpleFIN account (not the manual house)
+    expect(nextSynced.accounts.map((a) => a.id)).toEqual(['acc_chk']);
+    // Today's net worth snapshot includes the manual house ($10k + $500k = $510k)
+    expect(nextSynced.snapshots[0].assets).toBe(510000);
+    expect(nextSynced.snapshots[0].netWorth).toBe(510000);
+    // Raw transaction has no manualCategory flag
+    expect(nextSynced.transactions[0].manualCategory).toBeUndefined();
   });
 });
