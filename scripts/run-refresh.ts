@@ -2,18 +2,14 @@ import { createGitHubStore } from './githubStore.js';
 import { fetchSp500Ytd } from './market.js';
 import {
   buildSimpleFinAccountsRequest,
-  extractSyncedFromLegacyState,
-  extractUserHintFromLegacyState,
   runSimpleFinSyncOnSplitState,
-  type PersistedAppState,
   type PersistedSyncedState,
   type PersistedUserState,
 } from './sync.js';
 
 /**
  * Daily GitHub Actions refresh runner (two-file split):
- * 1. Pulls `synced.json` (falling back to legacy `state.json` on first run) and
- *    reads `user.json` (read-only, for manual accounts/types/rules).
+ * 1. Pulls `synced.json` and reads `user.json` (read-only, for manual accounts/types/rules).
  *    Syncs SimpleFIN, bumps revision, and pushes ONLY `synced.json`.
  *    Never writes `user.json` (which is owned exclusively by the PWA).
  * 2. Fetches S&P 500 (^GSPC) YTD data and commits `sp500-ytd.json` to the `data` branch.
@@ -31,37 +27,19 @@ async function main(): Promise<void> {
   // 1. SimpleFIN refresh -> writes ONLY synced.json
   const syncedStore = createGitHubStore({ repo, token, filePath: 'synced.json', branch });
   const userStore = createGitHubStore({ repo, token, filePath: 'user.json', branch });
-  const legacyStore = createGitHubStore({ repo, token, filePath: 'state.json', branch });
 
   console.log(`[Refresh] Pulling synced.json and user.json from ${repo}@${branch}...`);
   const [pulledSynced, pulledUser] = await Promise.all([syncedStore.pull(), userStore.pull()]);
 
-  let prevSynced: PersistedSyncedState | null = pulledSynced?.state
+  const prevSynced: PersistedSyncedState | null = pulledSynced?.state
     ? (pulledSynced.state as unknown as PersistedSyncedState)
     : null;
-  let userHint: PersistedUserState | null = pulledUser?.state
+  const userHint: PersistedUserState | null = pulledUser?.state
     ? (pulledUser.state as unknown as PersistedUserState)
     : null;
-  let fallbackAccessUrl = '';
 
-  // One-time migration fallback from legacy state.json if either split file is missing
-  if (!prevSynced || !userHint) {
-    const pulledLegacy = await legacyStore.pull();
-    if (pulledLegacy?.state) {
-      const legacy = pulledLegacy.state as unknown as PersistedAppState & { revision?: number };
-      fallbackAccessUrl = legacy.accessUrl || '';
-      if (!prevSynced) {
-        console.log('[Refresh] Seeding synced.json from legacy state.json...');
-        prevSynced = extractSyncedFromLegacyState(legacy);
-      }
-      if (!userHint) {
-        userHint = extractUserHintFromLegacyState(legacy);
-      }
-    }
-  }
-
-  if (!prevSynced && !process.env.SIMPLEFIN_ACCESS_URL) {
-    console.log('[Refresh] No synced.json / state.json found and no SIMPLEFIN_ACCESS_URL set; skipping SimpleFIN sync.');
+  if (!process.env.SIMPLEFIN_ACCESS_URL) {
+    console.log('[Refresh] No SIMPLEFIN_ACCESS_URL set; skipping SimpleFIN sync.');
   } else {
     const baseSynced: PersistedSyncedState = prevSynced ?? {
       version: 1,
@@ -77,7 +55,6 @@ async function main(): Promise<void> {
     const daysBack = Number(process.env.SIMPLEFIN_SYNC_DAYS || 90);
     const result = await runSimpleFinSyncOnSplitState(baseSynced, {
       userHint,
-      fallbackAccessUrl,
       buildRequest: buildSimpleFinAccountsRequest,
       daysBack,
     });

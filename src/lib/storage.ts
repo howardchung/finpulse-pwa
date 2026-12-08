@@ -3,7 +3,6 @@ import { createDemoState } from './demoData';
 import { buildNetWorthSeries, computeMonthlyCashFlow } from './analytics';
 import {
   isGitHubConfigured,
-  LEGACY_STATE_FILE,
   pullGitHubJson,
   pushGitHubUserState,
   SYNCED_DATA_FILE,
@@ -13,7 +12,6 @@ import {
   composeAppState,
   createDefaultUserState,
   extractCategoryOverrides,
-  extractSyncedState,
   extractUserState,
 } from './stateSplit';
 
@@ -51,7 +49,6 @@ export interface ServerStateResult {
   state: AppState | null;
   revision?: number;
   syncedRevision?: number;
-  needsUserSeed?: boolean;
 }
 
 export async function fetchServerState(): Promise<ServerStateResult> {
@@ -64,21 +61,8 @@ export async function fetchServerState(): Promise<ServerStateResult> {
     pullGitHubJson<UserState>(USER_DATA_FILE),
   ]);
 
-  let syncedData: SyncedState | null = syncedPull?.data ?? null;
-  let userData: UserState | null = userPull?.data ?? null;
-
-  // Seamless migration fallback: if either split file doesn't exist yet, read legacy state.json
-  if (!syncedData || !userData) {
-    const legacyPull = await pullGitHubJson<AppState & { revision?: number }>(LEGACY_STATE_FILE);
-    if (legacyPull?.data) {
-      if (!syncedData) {
-        syncedData = extractSyncedState(legacyPull.data);
-      }
-      if (!userData) {
-        userData = extractUserState(legacyPull.data);
-      }
-    }
-  }
+  const syncedData: SyncedState | null = syncedPull?.data ?? null;
+  const userData: UserState | null = userPull?.data ?? null;
 
   if (!syncedData && !userData) {
     return { exists: false, state: null };
@@ -101,7 +85,6 @@ export async function fetchServerState(): Promise<ServerStateResult> {
     state: composed,
     revision: typeof userPull?.data?.revision === 'number' ? userPull.data.revision : 0,
     syncedRevision: typeof syncedPull?.data?.revision === 'number' ? syncedPull.data.revision : 0,
-    needsUserSeed: !userPull?.data,
   };
 }
 

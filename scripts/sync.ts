@@ -469,55 +469,6 @@ export interface SplitSyncResult extends BackgroundSyncResult {
 }
 
 /**
- * Extracts a clean `PersistedSyncedState` from a legacy monolithic `state.json`.
- */
-export function extractSyncedFromLegacyState(
-  legacy: PersistedAppState & { revision?: number }
-): PersistedSyncedState {
-  return {
-    version: legacy.version || 1,
-    revision: typeof legacy.revision === 'number' ? legacy.revision : 0,
-    demoMode: Boolean(legacy.demoMode),
-    lastSyncedAt: legacy.lastSyncedAt ?? null,
-    syncErrors: Array.isArray(legacy.syncErrors) ? legacy.syncErrors : [],
-    accounts: (legacy.accounts || []).filter((a) => !a.isManual),
-    transactions: (legacy.transactions || []).map((tx) => {
-      const clean: PersistedTransaction = { ...tx };
-      delete clean.manualCategory;
-      return clean;
-    }),
-    snapshots: (legacy.snapshots || []).filter((s) => s.source !== 'manual'),
-  };
-}
-
-/**
- * Extracts read-only user hints (`manualAccounts`, `accountOverrides`, `rules`,
- * `backgroundSyncEnabled`) from a legacy monolithic `state.json` when `user.json`
- * does not exist yet.
- */
-export function extractUserHintFromLegacyState(
-  legacy: PersistedAppState
-): PersistedUserState {
-  const accountOverrides: Record<string, PersistedAccountOverride> = {};
-  for (const acc of legacy.accounts || []) {
-    if (!acc.isManual) {
-      accountOverrides[acc.id] = {
-        type: acc.type,
-        owner: acc.owner || 'Howard',
-      };
-    }
-  }
-  return {
-    version: legacy.version || 1,
-    backgroundSyncEnabled: legacy.backgroundSyncEnabled,
-    rules: Array.isArray(legacy.rules) ? legacy.rules : [],
-    accountOverrides,
-    manualAccounts: (legacy.accounts || []).filter((a) => a.isManual),
-    manualSnapshots: (legacy.snapshots || []).filter((s) => s.source === 'manual'),
-  };
-}
-
-/**
  * Merges a SimpleFIN payload into `PersistedSyncedState` (`synced.json`),
  * using read-only `userHint` (`user.json`) for manual accounts and custom
  * account types when computing today's Net Worth snapshot.
@@ -655,13 +606,11 @@ export async function runSimpleFinSyncOnSplitState(
   prevSynced: PersistedSyncedState,
   {
     userHint,
-    fallbackAccessUrl = '',
     buildRequest,
     fetchImpl = fetch,
     daysBack = 90,
   }: {
     userHint?: PersistedUserState | null;
-    fallbackAccessUrl?: string;
     buildRequest: (
       accessUrl: string,
       opts: { startDate?: number; pending?: boolean }
@@ -670,7 +619,7 @@ export async function runSimpleFinSyncOnSplitState(
     daysBack?: number;
   }
 ): Promise<SplitSyncResult> {
-  const accessUrl = (process.env.SIMPLEFIN_ACCESS_URL || fallbackAccessUrl || '').trim();
+  const accessUrl = (process.env.SIMPLEFIN_ACCESS_URL || '').trim();
   if (!accessUrl) {
     return { skipped: true, reason: 'No SimpleFIN Access URL configured' };
   }

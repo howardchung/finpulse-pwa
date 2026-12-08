@@ -71,8 +71,7 @@ export function createDefaultUserState(): UserState {
 }
 
 /**
- * Extracts the user-authored subset (`user.json`) from a full `AppState`
- * (including legacy monolithic `state.json`).
+ * Extracts the user-authored subset (`user.json`) from a full `AppState`.
  */
 export function extractUserState(state: AppState): UserState {
   const manualAccounts = (state.accounts || []).filter((a) => a.isManual);
@@ -107,8 +106,7 @@ export function extractUserState(state: AppState): UserState {
 }
 
 /**
- * Extracts the SimpleFIN-synced subset (`synced.json`) from a full `AppState`
- * (including legacy monolithic `state.json`).
+ * Extracts the SimpleFIN-synced subset (`synced.json`) from a full `AppState`.
  */
 export function extractSyncedState(state: AppState): SyncedState {
   const syncedAccounts = (state.accounts || []).filter((a) => !a.isManual);

@@ -182,15 +182,6 @@ export const App: React.FC = () => {
           skipNextServerSaveRef.current = true;
           setState(res.state);
           saveAppState(res.state);
-          if (res.needsUserSeed) {
-            // One-time migration: persist user.json extracted from legacy state.json
-            try {
-              const seeded = await saveServerState(res.state, res.revision);
-              serverRevisionRef.current = seeded.revision;
-            } catch {
-              // Non-fatal: will seed on next edit
-            }
-          }
           if (!cancelled) setServerSyncStatus('saved');
         } else {
           // Seed user.json with current local state
@@ -610,6 +601,7 @@ export const App: React.FC = () => {
   };
 
   const currentNav = NAV_ITEMS.find((n) => n.key === tab) || NAV_ITEMS[0];
+  const hasSyncConfig = Boolean(state.accessUrl || isGitHubConfigured());
 
   return (
     <div className="app-shell">
@@ -679,19 +671,10 @@ export const App: React.FC = () => {
         <header className="topbar">
           <h1 className="topbar-title">{currentNav.label}</h1>
           <div className="topbar-actions">
-            <label
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                fontSize: 12,
-                color: 'var(--text-muted)',
-              }}
-            >
+            <label className="topbar-owner">
               <User size={14} />
               <select
                 className="select"
-                style={{ padding: '5px 10px', fontSize: 12, fontWeight: 600 }}
                 value={selectedOwner}
                 onChange={(e) => setSelectedOwner(e.target.value)}
                 aria-label="Filter by account owner"
@@ -706,16 +689,29 @@ export const App: React.FC = () => {
             </label>
             {isOffline && (
               <span className="badge badge-amber">
-                <WifiOff size={12} /> Offline Mode
+                <WifiOff size={12} /> <span className="hide-mobile">Offline Mode</span>
               </span>
             )}
             {installPrompt && (
-              <button className="btn btn-sm" onClick={handleInstallPwa}>
-                <Download size={13} /> Install App
+              <button className="btn btn-sm" onClick={handleInstallPwa} title="Install App">
+                <Download size={13} /> <span className="hide-mobile">Install App</span>
               </button>
             )}
-            <button className="btn btn-sm" onClick={() => setShowExportModal(true)}>
-              <Download size={13} /> Export
+            <button
+              className="btn btn-sm"
+              onClick={() => setShowExportModal(true)}
+              title="Export & Backup"
+              aria-label="Export & Backup"
+            >
+              <Download size={13} /> <span className="hide-mobile">Export</span>
+            </button>
+            <button
+              className="btn btn-sm"
+              onClick={() => setShowSyncModal(true)}
+              title="SimpleFIN & GitHub Token Setup"
+              aria-label="SimpleFIN & GitHub Token Setup"
+            >
+              <Settings2 size={13} /> <span>Setup</span>
             </button>
             <button
               className="btn btn-primary btn-sm"
@@ -723,7 +719,10 @@ export const App: React.FC = () => {
               disabled={quickSyncing || isOffline}
             >
               <RefreshCw size={13} className={quickSyncing ? 'spin' : ''} />
-              {state.accessUrl ? (quickSyncing ? 'Syncing...' : 'Sync SimpleFIN') : 'Connect SimpleFIN'}
+              <span>
+                {hasSyncConfig ? (quickSyncing ? 'Syncing...' : 'Sync') : 'Connect'}
+                {!quickSyncing && <span className="hide-mobile"> SimpleFIN</span>}
+              </span>
             </button>
           </div>
         </header>

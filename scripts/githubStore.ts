@@ -1,7 +1,7 @@
 export interface GitHubStoreConfig {
   repo: string; // e.g. "howardchung/finpulse-data"
   token: string;
-  filePath?: string; // default "state.json"
+  filePath?: string; // default "synced.json"
   branch?: string; // default "main"
   debounceMs?: number; // default 30_000 (30s)
   fetchImpl?: typeof fetch;
@@ -25,7 +25,7 @@ export function createGitHubStoreFromEnv(fetchImpl: typeof fetch = fetch): GitHu
   return createGitHubStore({
     repo,
     token,
-    filePath: (process.env.GITHUB_DATA_PATH || 'state.json').trim(),
+    filePath: (process.env.GITHUB_DATA_PATH || 'synced.json').trim(),
     branch: (process.env.GITHUB_DATA_BRANCH || 'main').trim(),
     debounceMs: Number(process.env.GITHUB_SYNC_DEBOUNCE_MS || 30_000),
     fetchImpl,
@@ -33,7 +33,7 @@ export function createGitHubStoreFromEnv(fetchImpl: typeof fetch = fetch): GitHu
 }
 
 export function createGitHubStore(config: GitHubStoreConfig): GitHubStore {
-  const filePath = config.filePath || 'state.json';
+  const filePath = config.filePath || 'synced.json';
   const branch = config.branch || 'main';
   const debounceMs = Math.max(0, config.debounceMs ?? 30_000);
   const fetchImpl = config.fetchImpl || fetch;

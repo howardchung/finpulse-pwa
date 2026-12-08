@@ -1,4 +1,4 @@
-import type { AppState, UserState } from '../types';
+import type { UserState } from '../types';
 
 const GITHUB_CONFIG_KEY = 'finpulse_github_config_v1';
 
@@ -200,7 +200,6 @@ function githubHeaders(token: string): Record<string, string> {
 
 export const SYNCED_DATA_FILE = 'synced.json';
 export const USER_DATA_FILE = 'user.json';
-export const LEGACY_STATE_FILE = 'state.json';
 
 const cachedFileShas = new Map<string, string>();
 
@@ -318,20 +317,6 @@ export async function pushGitHubUserState(
     USER_DATA_FILE,
     userState,
     'Update FinPulse user settings & overrides from PWA',
-    baseRevision,
-    config
-  );
-}
-
-export async function pushGitHubState(
-  state: AppState,
-  baseRevision?: number,
-  config = loadGitHubConfig()
-): Promise<{ ok: boolean; merged: boolean; revision: number; state?: AppState }> {
-  return pushGitHubJsonFile(
-    LEGACY_STATE_FILE,
-    state as AppState & { revision?: number },
-    'Update FinPulse state from PWA',
     baseRevision,
     config
   );
