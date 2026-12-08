@@ -66,11 +66,16 @@ const NAV_ITEMS: Array<{ key: TabKey; label: string; shortLabel: string; icon: R
 
 const VALID_TABS = new Set<TabKey>([...NAV_ITEMS.map((n) => n.key), 'caseys-budget']);
 
+function isCaseysBudgetPath(): boolean {
+  return typeof window !== 'undefined' && /^\/caseys-budget(\/|$)/i.test(window.location.pathname);
+}
+
 function parseHash(): { tab: TabKey; owner: string } {
   const hash = window.location.hash.replace(/^#\/?/, '');
   const [pathPart, queryPart] = hash.split('?');
   const rawTab = (pathPart || '').toLowerCase();
-  const tab: TabKey = VALID_TABS.has(rawTab as TabKey) ? (rawTab as TabKey) : 'dashboard';
+  const defaultTab: TabKey = isCaseysBudgetPath() ? 'caseys-budget' : 'dashboard';
+  const tab: TabKey = VALID_TABS.has(rawTab as TabKey) ? (rawTab as TabKey) : defaultTab;
   const params = new URLSearchParams(queryPart || '');
   const rawOwner = (params.get('owner') || '').trim();
   const owner = rawOwner || 'Howard';
@@ -603,6 +608,20 @@ export const App: React.FC = () => {
     return updated;
   };
 
+  const openCaseysBudget = () => {
+    const existingHash = window.location.hash.replace(/^#\/?/, '');
+    const existingQuery = existingHash.includes('?') ? existingHash.split('?')[1] : '';
+    const existingParams = new URLSearchParams(existingQuery);
+    const searchParams = new URLSearchParams(window.location.search);
+    const forward = new URLSearchParams();
+    for (const key of ['token', 'gh_token', 'repo', 'branch']) {
+      const val = searchParams.get(key) || existingParams.get(key);
+      if (val) forward.set(key, val);
+    }
+    const qs = forward.toString();
+    window.location.assign(qs ? `/caseys-budget/?${qs}` : '/caseys-budget/');
+  };
+
   const currentNav = NAV_ITEMS.find((n) => n.key === tab) || NAV_ITEMS[0];
   const hasSyncConfig = Boolean(state.accessUrl || isGitHubConfigured());
 
@@ -646,7 +665,7 @@ export const App: React.FC = () => {
           <div style={{ borderTop: '1px solid rgba(255, 255, 255, 0.08)', margin: '8px 4px 4px' }} />
           <button
             className="nav-item"
-            onClick={() => setTab('caseys-budget')}
+            onClick={openCaseysBudget}
           >
             <Wallet size={17} />
             Casey&rsquo;s Budget
@@ -695,7 +714,7 @@ export const App: React.FC = () => {
             <h1 className="topbar-title">{currentNav.label}</h1>
             <button
               className="btn btn-sm mobile-only"
-              onClick={() => setTab('caseys-budget')}
+              onClick={openCaseysBudget}
               title="Open Casey's Budget"
             >
               <Wallet size={13} /> Casey&rsquo;s Budget

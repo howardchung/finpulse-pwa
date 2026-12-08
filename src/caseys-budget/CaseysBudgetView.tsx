@@ -95,16 +95,31 @@ export const CaseysBudgetView: React.FC<CaseysBudgetViewProps> = ({
   const [wishlistError, setWishlistError] = useState<string | null>(null);
   const [showReserveDetails, setShowReserveDetails] = useState(false);
 
-  // Set page title and mobile status-bar theme color while in focused Casey's Budget mode
+  // Set page title, manifest, icon, and mobile status-bar theme color while in focused Casey's Budget mode
+  // so iOS "Add to Home Screen" saves /caseys-budget/ with Casey's Budget branding instead of FinPulse's root start_url.
   useEffect(() => {
     const prevTitle = document.title;
     const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     const prevTheme = themeMeta?.getAttribute('content') || '#0f172a';
+    const appleTitleMeta = document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-title"]');
+    const prevAppleTitle = appleTitleMeta?.getAttribute('content') || 'FinPulse';
+    const manifestLink = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+    const prevManifest = manifestLink?.getAttribute('href') || '/manifest.webmanifest';
+    const touchIconLink = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
+    const prevTouchIcon = touchIconLink?.getAttribute('href') || '/icon.svg';
+
     document.title = "Casey's Budget";
     if (themeMeta) themeMeta.setAttribute('content', '#1b4332');
+    if (appleTitleMeta) appleTitleMeta.setAttribute('content', "Casey's Budget");
+    if (manifestLink) manifestLink.setAttribute('href', '/caseys-budget.webmanifest');
+    if (touchIconLink) touchIconLink.setAttribute('href', '/caseys-budget-apple-touch-icon.png');
+
     return () => {
       document.title = prevTitle;
       if (themeMeta) themeMeta.setAttribute('content', prevTheme);
+      if (appleTitleMeta) appleTitleMeta.setAttribute('content', prevAppleTitle);
+      if (manifestLink) manifestLink.setAttribute('href', prevManifest);
+      if (touchIconLink) touchIconLink.setAttribute('href', prevTouchIcon);
     };
   }, []);
 
