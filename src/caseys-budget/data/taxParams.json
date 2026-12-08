@@ -1,0 +1,48 @@
+{
+  "2025": {
+    "ssWageBase": 176100,
+    "standardDeduction": 15750,
+    "qbiPhaseoutStart": 197300,
+    "qbiPhaseoutWidth": 50000,
+    "brackets": [
+      { "rate": 0.10, "upTo": 11925 },
+      { "rate": 0.12, "upTo": 48475 },
+      { "rate": 0.22, "upTo": 103350 },
+      { "rate": 0.24, "upTo": 197300 },
+      { "rate": 0.32, "upTo": 250525 },
+      { "rate": 0.35, "upTo": 626350 },
+      { "rate": 0.37, "upTo": null }
+    ]
+  },
+  "2026": {
+    "ssWageBase": 184500,
+    "standardDeduction": 16100,
+    "qbiPhaseoutStart": 201750,
+    "qbiPhaseoutWidth": 75000,
+    "brackets": [
+      { "rate": 0.10, "upTo": 12400 },
+      { "rate": 0.12, "upTo": 50400 },
+      { "rate": 0.22, "upTo": 105700 },
+      { "rate": 0.24, "upTo": 201775 },
+      { "rate": 0.32, "upTo": 256225 },
+      { "rate": 0.35, "upTo": 640600 },
+      { "rate": 0.37, "upTo": null }
+    ]
+  },
+  "2027": {
+    "ssWageBase": 190000,
+    "standardDeduction": 16500,
+    "qbiPhaseoutStart": 206800,
+    "qbiPhaseoutWidth": 75000,
+    "isProjected": true,
+    "brackets": [
+      { "rate": 0.10, "upTo": 12700 },
+      { "rate": 0.12, "upTo": 51650 },
+      { "rate": 0.22, "upTo": 108350 },
+      { "rate": 0.24, "upTo": 206825 },
+      { "rate": 0.32, "upTo": 262625 },
+      { "rate": 0.35, "upTo": 656600 },
+      { "rate": 0.37, "upTo": null }
+    ]
+  }
+}

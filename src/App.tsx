@@ -41,6 +41,7 @@ import { TaxEstimateView } from './components/TaxEstimateView';
 import { CategoriesView } from './components/CategoriesView';
 import { SimpleFinModal } from './components/SimpleFinModal';
 import { ExportModal } from './components/ExportModal';
+import { CaseysBudgetView } from './caseys-budget/CaseysBudgetView';
 
 type TabKey =
   | 'dashboard'
@@ -49,7 +50,8 @@ type TabKey =
   | 'cashflow'
   | 'breakdown'
   | 'tax'
-  | 'categories';
+  | 'categories'
+  | 'caseys-budget';
 
 const NAV_ITEMS: Array<{ key: TabKey; label: string; shortLabel: string; icon: React.FC<{ size?: number }> }> = [
   { key: 'dashboard', label: 'Overview', shortLabel: 'Home', icon: LayoutDashboard },
@@ -61,7 +63,7 @@ const NAV_ITEMS: Array<{ key: TabKey; label: string; shortLabel: string; icon: R
   { key: 'categories', label: 'Categories & Rules', shortLabel: 'Rules', icon: Tags },
 ];
 
-const VALID_TABS = new Set<TabKey>(NAV_ITEMS.map((n) => n.key));
+const VALID_TABS = new Set<TabKey>([...NAV_ITEMS.map((n) => n.key), 'caseys-budget']);
 
 function parseHash(): { tab: TabKey; owner: string } {
   const hash = window.location.hash.replace(/^#\/?/, '');
@@ -183,7 +185,7 @@ export const App: React.FC = () => {
           setState(res.state);
           saveAppState(res.state);
           if (!cancelled) setServerSyncStatus('saved');
-        } else {
+        } else if (initialRoute.tab !== 'caseys-budget') {
           // Seed user.json with current local state
           const saved = await saveServerState(state);
           serverRevisionRef.current = saved.revision;
@@ -602,6 +604,16 @@ export const App: React.FC = () => {
 
   const currentNav = NAV_ITEMS.find((n) => n.key === tab) || NAV_ITEMS[0];
   const hasSyncConfig = Boolean(state.accessUrl || isGitHubConfigured());
+
+  if (tab === 'caseys-budget') {
+    return (
+      <CaseysBudgetView
+        state={state}
+        isOffline={isOffline}
+        onPullFromGitHub={pullLatestFromGitHub}
+      />
+    );
+  }
 
   return (
     <div className="app-shell">

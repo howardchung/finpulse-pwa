@@ -1,0 +1,629 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowRightLeft,
+  BarChart3,
+  Calculator,
+  CheckSquare,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  Gift,
+  KeyRound,
+  Landmark,
+  PiggyBank,
+  RefreshCw,
+  Search,
+  Target,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import type { AppState } from '../types';
+import {
+  DEFAULT_GITHUB_BRANCH,
+  DEFAULT_GITHUB_REPO,
+  isGitHubConfigured,
+  loadGitHubConfig,
+  saveGitHubConfig,
+} from '../lib/githubClient';
+import {
+  fetchBudgetData,
+  formatCurrency,
+  loadCachedBudgetData,
+  SPREADSHEET_LINK,
+  type BudgetData,
+} from './lib/sheet';
+import { getPersonalCheckingReserve } from './lib/bills';
+import {
+  buildOwnerFinanceDataFromAppState,
+  extractAccountBalances,
+  FINPULSE_BRANCH,
+  FINPULSE_REPO,
+  TARGET_OWNER,
+} from './lib/ownerApi';
+import {
+  fetchWishlistData,
+  loadCachedWishlistData,
+  type WishlistData,
+} from './lib/wishlist';
+import { MonthlyRewardCard } from './components/MonthlyRewardCard';
+import { QuickSearch } from './components/QuickSearch';
+import { BillsChecklist } from './components/BillsChecklist';
+import { SpendingBreakdown } from './components/SpendingBreakdown';
+import { TaxEstimator } from './components/TaxEstimator';
+import './caseys-budget.css';
+
+interface CaseysBudgetViewProps {
+  state: AppState;
+  isOffline: boolean;
+  onPullFromGitHub: () => Promise<void>;
+}
+
+function formatSyncTime(iso: string): string {
+  try {
+    const d = new Date(iso);
+    return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  } catch {
+    return '';
+  }
+}
+
+function scrollToSection(id: string): void {
+  const el = document.getElementById(id);
+  if (el) {
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
+
+export const CaseysBudgetView: React.FC<CaseysBudgetViewProps> = ({
+  state,
+  isOffline,
+  onPullFromGitHub,
+}) => {
+  const [data, setData] = useState<BudgetData | null>(() => loadCachedBudgetData());
+  const [wishlistData, setWishlistData] = useState<WishlistData | null>(() =>
+    loadCachedWishlistData()
+  );
+  const [githubToken, setGithubToken] = useState<string>(() => loadGitHubConfig().token);
+  const [showTokenModal, setShowTokenModal] = useState(false);
+  const [tokenDraft, setTokenDraft] = useState('');
+  const [loading, setLoading] = useState<boolean>(() => !loadCachedBudgetData());
+  const [ownerLoading, setOwnerLoading] = useState<boolean>(false);
+  const [wishlistLoading, setWishlistLoading] = useState<boolean>(() => !loadCachedWishlistData());
+  const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+  const [ownerError, setOwnerError] = useState<string | null>(null);
+  const [wishlistError, setWishlistError] = useState<string | null>(null);
+  const [showReserveDetails, setShowReserveDetails] = useState(false);
+
+  // Set page title and mobile status-bar theme color while in focused Casey's Budget mode
+  useEffect(() => {
+    const prevTitle = document.title;
+    const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    const prevTheme = themeMeta?.getAttribute('content') || '#0f172a';
+    document.title = "Casey's Budget";
+    if (themeMeta) themeMeta.setAttribute('content', '#1b4332');
+    return () => {
+      document.title = prevTitle;
+      if (themeMeta) themeMeta.setAttribute('content', prevTheme);
+    };
+  }, []);
+
+  const hasBankData = Boolean(githubToken) && !state.demoMode;
+  const ownerData = useMemo(
+    () => (hasBankData ? buildOwnerFinanceDataFromAppState(state, TARGET_OWNER) : null),
+    [hasBankData, state]
+  );
+
+  const currentMonthIndex = new Date().getMonth();
+  const personalReserve = useMemo(
+    () => (data ? getPersonalCheckingReserve(data.items, currentMonthIndex) : null),
+    [data, currentMonthIndex]
+  );
+
+  const liveBalances = useMemo(
+    () => (ownerData ? extractAccountBalances(ownerData.accounts) : null),
+    [ownerData]
+  );
+
+  const syncAll = useCallback(
+    async (isManual = false) => {
+      if (isManual) setRefreshing(true);
+      setError(null);
+      setOwnerError(null);
+      setWishlistError(null);
+
+      const shouldPullBank = isGitHubConfigured() && isManual;
+      if (shouldPullBank) setOwnerLoading(true);
+
+      const [sheetRes, bankRes, wishlistRes] = await Promise.allSettled([
+        fetchBudgetData(),
+        shouldPullBank ? onPullFromGitHub() : Promise.resolve(),
+        fetchWishlistData(),
+      ]);
+
+      if (sheetRes.status === 'fulfilled') {
+        setData(sheetRes.value);
+      } else {
+        const msg =
+          sheetRes.reason instanceof Error
+            ? sheetRes.reason.message
+            : 'Unable to fetch budget sheet';
+        setError(msg);
+      }
+
+      if (bankRes.status === 'rejected') {
+        const msg =
+          bankRes.reason instanceof Error
+            ? bankRes.reason.message
+            : 'Unable to fetch bank data';
+        setOwnerError(msg);
+      }
+
+      if (wishlistRes.status === 'fulfilled') {
+        setWishlistData(wishlistRes.value);
+      } else {
+        const msg =
+          wishlistRes.reason instanceof Error
+            ? wishlistRes.reason.message
+            : 'Unable to fetch wishlist';
+        setWishlistError(msg);
+      }
+
+      setLoading(false);
+      setOwnerLoading(false);
+      setWishlistLoading(false);
+      setRefreshing(false);
+    },
+    [onPullFromGitHub]
+  );
+
+  useEffect(() => {
+    void syncAll(false);
+  }, [syncAll]);
+
+  const openTokenModal = () => {
+    setTokenDraft(githubToken);
+    setShowTokenModal(true);
+  };
+
+  const handleSaveToken = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = tokenDraft.trim();
+    const currentCfg = loadGitHubConfig();
+    saveGitHubConfig({
+      repo: currentCfg.repo || DEFAULT_GITHUB_REPO,
+      branch: currentCfg.branch || DEFAULT_GITHUB_BRANCH,
+      token: cleaned,
+    });
+    setGithubToken(cleaned);
+    setShowTokenModal(false);
+    setOwnerError(null);
+    if (!cleaned) return;
+    setOwnerLoading(true);
+    try {
+      await onPullFromGitHub();
+    } catch (err) {
+      setOwnerError(err instanceof Error ? err.message : 'Unable to fetch bank data');
+    } finally {
+      setOwnerLoading(false);
+    }
+  };
+
+  const handleClearToken = () => {
+    const currentCfg = loadGitHubConfig();
+    saveGitHubConfig({
+      repo: currentCfg.repo || DEFAULT_GITHUB_REPO,
+      branch: currentCfg.branch || DEFAULT_GITHUB_BRANCH,
+      token: '',
+    });
+    setGithubToken('');
+    setTokenDraft('');
+    setOwnerError(null);
+    setShowTokenModal(false);
+  };
+
+  return (
+    <div className="caseys-budget-root">
+      <div className="app-shell">
+        <header className="topbar">
+          <div className="topbar-inner">
+            <div className="brand">
+              <div className="brand-mark" aria-hidden="true">
+                $
+              </div>
+              <div>
+                <h1 className="brand-title">Casey&rsquo;s Budget</h1>
+                <div className="brand-status">
+                  {isOffline ? (
+                    <span className="status-offline">
+                      <WifiOff size={12} /> Offline cache
+                    </span>
+                  ) : data ? (
+                    <span>Synced {formatSyncTime(data.fetchedAt)}</span>
+                  ) : (
+                    <span>Connecting to sheet…</span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="topbar-actions">
+              <button
+                type="button"
+                className={githubToken ? 'icon-pill-btn icon-pill-connected' : 'icon-pill-btn'}
+                onClick={openTokenModal}
+                title={
+                  githubToken
+                    ? 'GitHub token connected (click to update)'
+                    : 'Connect GitHub token for bank data'
+                }
+              >
+                <KeyRound size={15} />
+                <span className="hide-xs">{githubToken ? 'Bank' : 'Connect'}</span>
+              </button>
+              <a
+                href={SPREADSHEET_LINK}
+                target="_blank"
+                rel="noreferrer"
+                className="icon-pill-btn"
+                title="Open Google Sheet"
+              >
+                <ExternalLink size={15} />
+                <span className="hide-xs">Sheet</span>
+              </a>
+              <button
+                type="button"
+                className="icon-pill-btn"
+                onClick={() => void syncAll(true)}
+                disabled={refreshing}
+                aria-label="Refresh budget and bank data"
+              >
+                <RefreshCw size={15} className={refreshing ? 'spin' : ''} />
+                <span className="hide-xs">Sync</span>
+              </button>
+            </div>
+          </div>
+
+          <nav className="jump-nav" aria-label="Jump to section">
+            <button type="button" className="jump-link" onClick={() => scrollToSection('targets')}>
+              <Target size={14} /> Targets
+            </button>
+            <button type="button" className="jump-link" onClick={() => scrollToSection('reward')}>
+              <Gift size={14} /> Reward
+            </button>
+            <button type="button" className="jump-link" onClick={() => scrollToSection('search')}>
+              <Search size={14} /> Lookup
+            </button>
+            <button type="button" className="jump-link" onClick={() => scrollToSection('bills')}>
+              <CheckSquare size={14} /> Bills
+            </button>
+            <button type="button" className="jump-link" onClick={() => scrollToSection('spending')}>
+              <BarChart3 size={14} /> Spending
+            </button>
+            <button type="button" className="jump-link" onClick={() => scrollToSection('taxes')}>
+              <Calculator size={14} /> Taxes
+            </button>
+          </nav>
+        </header>
+
+        <main className="main-content">
+          {error && (
+            <div className="alert-banner" role="alert">
+              <span>
+                {data
+                  ? `Couldn't refresh live sheet (${error}). Showing cached data.`
+                  : `Couldn't load budget sheet: ${error}`}
+              </span>
+              <button type="button" className="alert-retry" onClick={() => void syncAll(true)}>
+                Retry
+              </button>
+            </div>
+          )}
+
+          {loading && !data ? (
+            <div className="loading-grid">
+              <div className="skeleton skeleton-hero" />
+              <div className="skeleton skeleton-hero" />
+              <div className="skeleton skeleton-card" />
+            </div>
+          ) : data ? (
+            <>
+              <section id="targets" className="hero-grid" aria-label="Monthly balance targets">
+                <article className="hero-card hero-card-primary">
+                  <div className="hero-card-eyebrow">
+                    <Landmark size={16} aria-hidden="true" />
+                    <span>Business Checking vs. Target</span>
+                  </div>
+                  {liveBalances?.businessChecking !== null &&
+                  liveBalances?.businessChecking !== undefined ? (
+                    <>
+                      <div className="hero-balance-compare">
+                        <span className="hero-amount">
+                          {formatCurrency(liveBalances.businessChecking)}
+                        </span>
+                        <span className="hero-target-of">
+                          / {formatCurrency(data.targetEndOfMonthBalance)} target
+                        </span>
+                      </div>
+                      {(() => {
+                        const diff = liveBalances.businessChecking - data.targetEndOfMonthBalance;
+                        const pct =
+                          data.targetEndOfMonthBalance > 0
+                            ? Math.min(
+                                100,
+                                Math.max(
+                                  0,
+                                  Math.round(
+                                    (liveBalances.businessChecking /
+                                      data.targetEndOfMonthBalance) *
+                                      100
+                                  )
+                                )
+                              )
+                            : 0;
+                        return (
+                          <div className="hero-meter">
+                            <div className="hero-meter-track hero-meter-track-light">
+                              <div
+                                className="hero-meter-fill hero-meter-fill-light"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                            <div className="hero-meter-meta">
+                              <span>{pct}% of target</span>
+                              <span>
+                                {diff >= 0
+                                  ? `+${formatCurrency(diff)} above target`
+                                  : `${formatCurrency(Math.abs(diff))} to go`}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </>
+                  ) : (
+                    <div className="hero-amount">
+                      {formatCurrency(data.targetEndOfMonthBalance)}
+                    </div>
+                  )}
+                  <p className="hero-caption">{data.targetEndOfMonthNote}</p>
+                  <div className="hero-breakdown">
+                    <span>Business {formatCurrency(data.businessMonthlyTotal)}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>Personal {formatCurrency(data.transferToPersonal)}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>Taxes {formatCurrency(data.taxesMonthlyTotal ?? 0)}</span>
+                  </div>
+                </article>
+
+                <article className="hero-card hero-card-transfer">
+                  <div className="hero-card-eyebrow">
+                    <ArrowRightLeft size={16} aria-hidden="true" />
+                    <span>Start-of-Month Personal Transfer</span>
+                  </div>
+                  <div className="hero-amount hero-amount-dark">
+                    {formatCurrency(data.transferToPersonal)}
+                  </div>
+                  <p className="hero-caption hero-caption-dark">
+                    {data.transferToPersonalNote}
+                  </p>
+                  <div className="hero-breakdown hero-breakdown-dark">
+                    <span>From Business Checking → Personal Account</span>
+                  </div>
+                </article>
+
+                {personalReserve && (
+                  <article className="hero-card hero-card-reserve">
+                    <div className="hero-card-eyebrow hero-eyebrow-reserve">
+                      <PiggyBank size={16} aria-hidden="true" />
+                      <span>Personal Checking vs. {personalReserve.monthName} Target</span>
+                    </div>
+                    {liveBalances?.personalChecking !== null &&
+                    liveBalances?.personalChecking !== undefined ? (
+                      <>
+                        <div className="hero-balance-compare">
+                          <span className="hero-amount hero-amount-dark">
+                            {formatCurrency(liveBalances.personalChecking)}
+                          </span>
+                          <span className="hero-target-of hero-target-of-dark">
+                            / {formatCurrency(personalReserve.scheduledTotal)} target
+                          </span>
+                        </div>
+                        {(() => {
+                          const target = personalReserve.scheduledTotal;
+                          const diff = liveBalances.personalChecking - target;
+                          const pct =
+                            target > 0
+                              ? Math.min(
+                                  100,
+                                  Math.max(
+                                    0,
+                                    Math.round((liveBalances.personalChecking / target) * 100)
+                                  )
+                                )
+                              : 100;
+                          return (
+                            <div className="hero-meter">
+                              <div className="hero-meter-track">
+                                <div
+                                  className={
+                                    diff >= 0
+                                      ? 'hero-meter-fill hero-meter-fill-ok'
+                                      : 'hero-meter-fill hero-meter-fill-warn'
+                                  }
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+                              <div className="hero-meter-meta hero-meter-meta-dark">
+                                <span>
+                                  {diff >= 0
+                                    ? `+${formatCurrency(diff)} above leftover target`
+                                    : `${formatCurrency(Math.abs(diff))} below target`}
+                                </span>
+                                {liveBalances.personalSavings > 0 && (
+                                  <span>
+                                    Savings {formatCurrency(liveBalances.personalSavings)}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })()}
+                      </>
+                    ) : (
+                      <div className="hero-amount hero-amount-dark">
+                        {formatCurrency(personalReserve.scheduledTotal)}
+                      </div>
+                    )}
+                    <p className="hero-caption hero-caption-dark">
+                      Accrued reserve for upcoming non-monthly personal bills
+                      {personalReserve.unscheduledMonthlyTotal > 0
+                        ? ` (+${formatCurrency(personalReserve.unscheduledMonthlyTotal)}/mo for unscheduled items)`
+                        : ''}
+                    </p>
+                    <div className="hero-breakdown hero-breakdown-dark hero-breakdown-action">
+                      <button
+                        type="button"
+                        className="reserve-toggle-btn"
+                        onClick={() => setShowReserveDetails((v) => !v)}
+                        aria-expanded={showReserveDetails}
+                      >
+                        <span>
+                          {showReserveDetails ? 'Hide' : 'View'} non-monthly bill breakdown
+                        </span>
+                        {showReserveDetails ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                      </button>
+                    </div>
+
+                    {showReserveDetails && (
+                      <div className="reserve-breakdown-list">
+                        {personalReserve.scheduledItems.map((item) => (
+                          <div key={item.id} className="reserve-row">
+                            <div className="reserve-row-left">
+                              <span className="reserve-row-name">{item.name}</span>
+                              <span className="reserve-row-meta">
+                                {item.paidThisMonth
+                                  ? `Paid in ${personalReserve.monthName} · resets`
+                                  : `Due ${item.nextDueMonth} · ${item.monthsSaved}/${item.cycleMonths} mos saved`}
+                              </span>
+                            </div>
+                            <span className="reserve-row-amt">
+                              {formatCurrency(item.accrued)}
+                            </span>
+                          </div>
+                        ))}
+
+                        {personalReserve.unscheduledItems.length > 0 && (
+                          <div className="reserve-unscheduled-group">
+                            <div className="reserve-unscheduled-header">
+                              Unscheduled items (+
+                              {formatCurrency(personalReserve.unscheduledMonthlyTotal)}/mo)
+                            </div>
+                            {personalReserve.unscheduledItems.map((item) => (
+                              <div key={item.id} className="reserve-row reserve-row-muted">
+                                <span className="reserve-row-name">{item.name}</span>
+                                <span className="reserve-row-amt">
+                                  {formatCurrency(item.monthly)}/mo
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </article>
+                )}
+              </section>
+
+              <MonthlyRewardCard
+                items={wishlistData?.items ?? []}
+                baseTarget={data.targetEndOfMonthBalance}
+                currentBalance={liveBalances?.businessChecking ?? null}
+                loading={wishlistLoading}
+                error={wishlistError}
+              />
+
+              <QuickSearch items={data.items} />
+
+              <div className="two-col-desktop">
+                <BillsChecklist items={data.items} />
+                <SpendingBreakdown
+                  transactions={ownerData?.transactions ?? []}
+                  budgetItems={data.items}
+                  loading={ownerLoading}
+                  error={ownerError}
+                  needsToken={!githubToken}
+                  onConfigureToken={openTokenModal}
+                />
+              </div>
+
+              <TaxEstimator items={data.items} />
+            </>
+          ) : null}
+        </main>
+
+        {showTokenModal && (
+          <div
+            className="modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="github-token-title"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowTokenModal(false);
+            }}
+          >
+            <div className="modal-card">
+              <div className="modal-header">
+                <h2 id="github-token-title" className="section-title">
+                  Connect Bank Data
+                </h2>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setShowTokenModal(false)}
+                  aria-label="Close"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <p className="section-subtitle">
+                Enter a fine-grained GitHub Personal Access Token with{' '}
+                <strong>Contents: Read</strong> access to <code>{FINPULSE_REPO}</code> (branch{' '}
+                <code>{FINPULSE_BRANCH}</code>). Stored only in this browser&rsquo;s localStorage.
+              </p>
+              <form onSubmit={handleSaveToken} className="modal-form">
+                <label className="tax-field">
+                  <span>GitHub Personal Access Token</span>
+                  <div className="tax-input-wrap">
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      placeholder="github_pat_…"
+                      value={tokenDraft}
+                      onChange={(e) => setTokenDraft(e.target.value)}
+                      autoFocus
+                    />
+                  </div>
+                </label>
+                <div className="modal-actions">
+                  {githubToken && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={handleClearToken}
+                    >
+                      Disconnect
+                    </button>
+                  )}
+                  <button type="submit" className="btn-primary">
+                    Save &amp; Sync
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

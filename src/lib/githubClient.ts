@@ -74,14 +74,22 @@ export function extractGitHubConfigFromUrl(search: string, hash: string): UrlGit
   let branch: string | undefined;
   let found = false;
 
-  // 1. Check standard query string (?token=...)
+  // 1. Check standard query string (?token=..., ?gh_token=..., ?github_token=..., ?pat=...)
   const searchParams = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
-  const searchToken = (searchParams.get('token') || searchParams.get('gh_token') || '').trim();
+  const searchToken = (
+    searchParams.get('token') ||
+    searchParams.get('gh_token') ||
+    searchParams.get('github_token') ||
+    searchParams.get('pat') ||
+    ''
+  ).trim();
   if (searchToken) {
     token = searchToken;
     found = true;
     searchParams.delete('token');
     searchParams.delete('gh_token');
+    searchParams.delete('github_token');
+    searchParams.delete('pat');
   }
   const searchRepo = (searchParams.get('repo') || '').trim();
   if (searchRepo) {
@@ -104,12 +112,20 @@ export function extractGitHubConfigFromUrl(search: string, hash: string): UrlGit
       const qIdx = rawHash.indexOf('?');
       const hashPath = rawHash.slice(0, qIdx);
       const hashParams = new URLSearchParams(rawHash.slice(qIdx + 1));
-      const hashToken = (hashParams.get('token') || hashParams.get('gh_token') || '').trim();
+      const hashToken = (
+        hashParams.get('token') ||
+        hashParams.get('gh_token') ||
+        hashParams.get('github_token') ||
+        hashParams.get('pat') ||
+        ''
+      ).trim();
       if (hashToken) {
         token = hashToken;
         found = true;
         hashParams.delete('token');
         hashParams.delete('gh_token');
+        hashParams.delete('github_token');
+        hashParams.delete('pat');
       }
       const hashRepo = (hashParams.get('repo') || '').trim();
       if (hashRepo) {
@@ -123,14 +139,22 @@ export function extractGitHubConfigFromUrl(search: string, hash: string): UrlGit
       }
       const remaining = hashParams.toString();
       cleanedHash = hashPath ? `#${hashPath}${remaining ? `?${remaining}` : ''}` : remaining ? `#${remaining}` : '';
-    } else if (/^(token|gh_token)=/.test(rawHash)) {
+    } else if (/^(token|gh_token|github_token|pat)=/.test(rawHash)) {
       const hashParams = new URLSearchParams(rawHash);
-      const hashToken = (hashParams.get('token') || hashParams.get('gh_token') || '').trim();
+      const hashToken = (
+        hashParams.get('token') ||
+        hashParams.get('gh_token') ||
+        hashParams.get('github_token') ||
+        hashParams.get('pat') ||
+        ''
+      ).trim();
       if (hashToken) {
         token = hashToken;
         found = true;
         hashParams.delete('token');
         hashParams.delete('gh_token');
+        hashParams.delete('github_token');
+        hashParams.delete('pat');
       }
       const hashRepo = (hashParams.get('repo') || '').trim();
       if (hashRepo) {
