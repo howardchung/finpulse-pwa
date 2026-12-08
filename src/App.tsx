@@ -11,6 +11,7 @@ import {
   Tags,
   TrendingUp,
   User,
+  Wallet,
   WifiOff,
 } from 'lucide-react';
 import type {
@@ -616,7 +617,8 @@ export const App: React.FC = () => {
   }
 
   return (
-    <div className="app-shell">
+    <div className="finpulse-root">
+      <div className="app-shell">
       {/* Desktop Sidebar */}
       <aside className="sidebar">
         <div className="brand">
@@ -641,6 +643,14 @@ export const App: React.FC = () => {
               </button>
             );
           })}
+          <div style={{ borderTop: '1px solid rgba(255, 255, 255, 0.08)', margin: '8px 4px 4px' }} />
+          <button
+            className="nav-item"
+            onClick={() => setTab('caseys-budget')}
+          >
+            <Wallet size={17} />
+            Casey&rsquo;s Budget
+          </button>
         </nav>
 
         <div className="sidebar-footer">
@@ -681,7 +691,16 @@ export const App: React.FC = () => {
       {/* Main Content */}
       <div className="main-area">
         <header className="topbar">
-          <h1 className="topbar-title">{currentNav.label}</h1>
+          <div className="topbar-title-row">
+            <h1 className="topbar-title">{currentNav.label}</h1>
+            <button
+              className="btn btn-sm mobile-only"
+              onClick={() => setTab('caseys-budget')}
+              title="Open Casey's Budget"
+            >
+              <Wallet size={13} /> Casey&rsquo;s Budget
+            </button>
+          </div>
           <div className="topbar-actions">
             <label className="topbar-owner">
               <User size={14} />
@@ -837,6 +856,7 @@ export const App: React.FC = () => {
           onImportState={(restored) => setState(restored)}
         />
       )}
+      </div>
     </div>
   );
 };
