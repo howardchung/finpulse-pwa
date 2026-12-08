@@ -132,7 +132,7 @@ export const SimpleFinModal: React.FC<SimpleFinModalProps> = ({
         </div>
 
         <form onSubmit={handleSaveAndPull} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 10 }}>
+          <div className="form-grid" style={{ gap: 10 }}>
             <div className="field">
               <label htmlFor="gh-repo">GitHub Repository</label>
               <input
