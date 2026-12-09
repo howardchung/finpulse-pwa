@@ -55,8 +55,8 @@ export function BillsChecklist({ items }: BillsChecklistProps) {
   );
 
   const monthBills = useMemo(
-    () => getBillsForMonth(items, monthIndex),
-    [items, monthIndex]
+    () => getBillsForMonth(items, monthIndex, year),
+    [items, monthIndex, year]
   );
 
   const filteredBills = useMemo(() => {

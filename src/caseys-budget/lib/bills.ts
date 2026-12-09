@@ -81,18 +81,100 @@ function getDueMonths(when: string, cadence: string): number[] {
   return Array.from(found).sort((a, b) => a - b);
 }
 
-function matchesMonth(when: string, cadence: string, monthIndex0: number): boolean {
-  return getDueMonths(when, cadence).includes(monthIndex0);
+function parseDueYear(when: string): number | null {
+  const match = when.match(/\b((?:19|20)\d{2})\b/);
+  return match ? Number(match[1]) : null;
+}
+
+function parseCycleMonths(cadence: string, dueMonthsCount: number): number | null {
+  const cad = cadence.trim().toLowerCase();
+
+  const yearMatch = cad.match(/(\d+(?:\.\d+)?)\s*(?:years?|yrs?|y)\b/);
+  if (yearMatch) {
+    const years = Number(yearMatch[1]);
+    if (Number.isFinite(years) && years > 0) {
+      return Math.max(1, Math.round(years * 12));
+    }
+  }
+
+  const monthMatch = cad.match(/(\d+)\s*(?:months?|mos?)\b/);
+  if (monthMatch) {
+    const months = Number(monthMatch[1]);
+    if (Number.isFinite(months) && months > 0) {
+      return Math.max(1, months);
+    }
+  }
+
+  if (cad.includes('quinquennial')) return 60;
+  if (cad.includes('quadrennial')) return 48;
+  if (cad.includes('triennial')) return 36;
+  if (cad.includes('biennial')) return 24;
+  if (cad === 'semiannually' || cad === 'semi-annually' || cad === 'semiannual') return 6;
+  if (cad === 'quarterly') return 3;
+  if (cad === 'annually' || cad === 'annual' || cad === 'yearly') return 12;
+
+  if (dueMonthsCount > 0) {
+    return Math.max(1, Math.round(12 / dueMonthsCount));
+  }
+  return null;
+}
+
+function matchesMonthAndYear(
+  when: string,
+  cadence: string,
+  monthIndex0: number,
+  year: number
+): boolean {
+  const dueMonths = getDueMonths(when, cadence);
+  if (!dueMonths.includes(monthIndex0)) return false;
+
+  const cycleMonths = parseCycleMonths(cadence, dueMonths.length);
+  const dueYear = parseDueYear(when);
+  if (cycleMonths && cycleMonths > 12 && dueYear !== null) {
+    const targetTotal = year * 12 + monthIndex0;
+    const anchorTotal = dueYear * 12 + monthIndex0;
+    return (((targetTotal - anchorTotal) % cycleMonths) + cycleMonths) % cycleMonths === 0;
+  }
+
+  return true;
 }
 
 function periodicAmountDue(item: BudgetItem): number {
+  const dueMonths = getDueMonths(item.when, item.cadence);
+  const cycleMonths = parseCycleMonths(item.cadence, dueMonths.length);
+  if (cycleMonths && cycleMonths > 12) {
+    return item.annual > 0 ? item.annual * (cycleMonths / 12) : item.monthly * cycleMonths;
+  }
   const cad = item.cadence.trim().toLowerCase();
-  if (cad === 'semiannually') return item.annual / 2;
+  if (cad === 'semiannually' || cad === 'semi-annually') return item.annual / 2;
   if (cad === 'quarterly') return item.annual / 4;
   return item.annual;
 }
 
-export function getBillsForMonth(items: BudgetItem[], monthIndex0: number): BillItem[] {
+function isPeriodicCadence(cadence: string): boolean {
+  const cad = cadence.trim().toLowerCase();
+  return (
+    cad === 'semiannually' ||
+    cad === 'semi-annually' ||
+    cad === 'annually' ||
+    cad === 'annual' ||
+    cad === 'yearly' ||
+    cad === 'quarterly' ||
+    cad.includes('year') ||
+    cad.includes('yr') ||
+    cad.includes('biennial') ||
+    cad.includes('triennial') ||
+    cad.includes('quadrennial') ||
+    cad.includes('quinquennial') ||
+    /\d+\s*(?:months?|mos?|y)\b/.test(cad)
+  );
+}
+
+export function getBillsForMonth(
+  items: BudgetItem[],
+  monthIndex0: number,
+  year = new Date().getFullYear()
+): BillItem[] {
   const bills: BillItem[] = [];
 
   for (const item of items) {
@@ -121,8 +203,8 @@ export function getBillsForMonth(items: BudgetItem[], monthIndex0: number): Bill
         isPeriodic: false,
       });
     } else if (
-      (cad === 'semiannually' || cad === 'annually' || cad === 'quarterly' || cad.includes('year')) &&
-      matchesMonth(item.when, item.cadence, monthIndex0)
+      isPeriodicCadence(item.cadence) &&
+      matchesMonthAndYear(item.when, item.cadence, monthIndex0, year)
     ) {
       bills.push({
         id: item.id,
@@ -183,7 +265,8 @@ export interface PersonalCheckingReserve {
 
 export function getPersonalCheckingReserve(
   items: BudgetItem[],
-  monthIndex0: number
+  monthIndex0: number,
+  currentYear = new Date().getFullYear()
 ): PersonalCheckingReserve {
   const scheduledItems: ReserveLineItem[] = [];
   const unscheduledItems: ReserveLineItem[] = [];
@@ -202,36 +285,74 @@ export function getPersonalCheckingReserve(
 
     const dueMonths = getDueMonths(item.when, item.cadence);
     if (dueMonths.length > 0) {
-      const cycleMonths = Math.max(1, Math.round(12 / dueMonths.length));
-      // Months elapsed since most recent due month (0 if due in current month)
-      const monthsSaved = Math.min(
-        ...dueMonths.map((d) => (monthIndex0 - d + 12) % 12)
-      );
-      const paidThisMonth = monthsSaved === 0;
-      const accrued = monthsSaved * item.monthly;
+      const cycleMonths = parseCycleMonths(item.cadence, dueMonths.length) ?? Math.max(1, Math.round(12 / dueMonths.length));
+      const dueYear = parseDueYear(item.when);
 
-      // Next upcoming due month strictly after current month
-      let minAhead = 13;
-      let nextDueIdx = dueMonths[0];
-      for (const d of dueMonths) {
-        const ahead = (d - monthIndex0 + 12) % 12 || 12;
-        if (ahead < minAhead) {
-          minAhead = ahead;
-          nextDueIdx = d;
+      if (cycleMonths > 12 && dueYear !== null) {
+        const currentTotal = currentYear * 12 + monthIndex0;
+        let bestMonthsSaved = Number.POSITIVE_INFINITY;
+        let bestNextTotal = currentTotal + cycleMonths;
+
+        for (const d of dueMonths) {
+          const anchorTotal = dueYear * 12 + d;
+          const monthsUntilDue = (((anchorTotal - currentTotal) % cycleMonths) + cycleMonths) % cycleMonths;
+          const saved = monthsUntilDue === 0 ? 0 : cycleMonths - monthsUntilDue;
+          const nextTotal = monthsUntilDue === 0 ? currentTotal + cycleMonths : currentTotal + monthsUntilDue;
+
+          if (saved < bestMonthsSaved) {
+            bestMonthsSaved = saved;
+            bestNextTotal = nextTotal;
+          }
         }
-      }
 
-      scheduledItems.push({
-        id: item.id,
-        name: item.name,
-        monthly: item.monthly,
-        accrued,
-        monthsSaved,
-        cycleMonths,
-        nextDueMonth: SHORT_MONTHS[nextDueIdx],
-        paidThisMonth,
-        scheduled: true,
-      });
+        const monthsSaved = bestMonthsSaved;
+        const paidThisMonth = monthsSaved === 0;
+        const accrued = monthsSaved * item.monthly;
+        const nextDueYear = Math.floor(bestNextTotal / 12);
+        const nextDueIdx = bestNextTotal % 12;
+
+        scheduledItems.push({
+          id: item.id,
+          name: item.name,
+          monthly: item.monthly,
+          accrued,
+          monthsSaved,
+          cycleMonths,
+          nextDueMonth: `${SHORT_MONTHS[nextDueIdx]} ${nextDueYear}`,
+          paidThisMonth,
+          scheduled: true,
+        });
+      } else {
+        // Months elapsed since most recent due month (0 if due in current month)
+        const monthsSaved = Math.min(
+          ...dueMonths.map((d) => (monthIndex0 - d + 12) % 12)
+        );
+        const paidThisMonth = monthsSaved === 0;
+        const accrued = monthsSaved * item.monthly;
+
+        // Next upcoming due month strictly after current month
+        let minAhead = 13;
+        let nextDueIdx = dueMonths[0];
+        for (const d of dueMonths) {
+          const ahead = (d - monthIndex0 + 12) % 12 || 12;
+          if (ahead < minAhead) {
+            minAhead = ahead;
+            nextDueIdx = d;
+          }
+        }
+
+        scheduledItems.push({
+          id: item.id,
+          name: item.name,
+          monthly: item.monthly,
+          accrued,
+          monthsSaved,
+          cycleMonths,
+          nextDueMonth: SHORT_MONTHS[nextDueIdx],
+          paidThisMonth,
+          scheduled: true,
+        });
+      }
     } else {
       unscheduledItems.push({
         id: item.id,

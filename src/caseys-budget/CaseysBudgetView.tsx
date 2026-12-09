@@ -129,10 +129,12 @@ export const CaseysBudgetView: React.FC<CaseysBudgetViewProps> = ({
     [hasBankData, state]
   );
 
-  const currentMonthIndex = new Date().getMonth();
+  const now = new Date();
+  const currentMonthIndex = now.getMonth();
+  const currentYear = now.getFullYear();
   const personalReserve = useMemo(
-    () => (data ? getPersonalCheckingReserve(data.items, currentMonthIndex) : null),
-    [data, currentMonthIndex]
+    () => (data ? getPersonalCheckingReserve(data.items, currentMonthIndex, currentYear) : null),
+    [data, currentMonthIndex, currentYear]
   );
 
   const liveBalances = useMemo(
