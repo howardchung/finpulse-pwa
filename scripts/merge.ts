@@ -105,6 +105,28 @@ export function mergeConflictingStates(
   for (const s of secondSnaps || []) snapMap.set(s.date, s);
   const snapshots = Array.from(snapMap.values()).sort((a, b) => a.date.localeCompare(b.date));
 
+  // Per-owner config maps merge at the owner level so edits made on different
+  // devices/owners are not dropped when one side has no entry for the other.
+  const mergeOwnerMaps = <T>(
+    server?: Record<string, T>,
+    client?: Record<string, T>
+  ): Record<string, T> | undefined => {
+    if (!server && !client) return undefined;
+    return { ...(server || {}), ...(client || {}) };
+  };
+
+  // King County valuations: keep the newest fetched value for each property.
+  let propertyValues: RevisionedAppState['propertyValues'];
+  if (serverState.propertyValues || clientState.propertyValues) {
+    propertyValues = { ...(serverState.propertyValues || {}) };
+    for (const [accountId, valuation] of Object.entries(clientState.propertyValues || {})) {
+      const existing = propertyValues[accountId];
+      if (!existing || (valuation.fetchedAt || 0) >= (existing.fetchedAt || 0)) {
+        propertyValues[accountId] = valuation;
+      }
+    }
+  }
+
   return {
     ...serverState,
     ...clientState,
@@ -117,5 +139,8 @@ export function mergeConflictingStates(
     categories,
     rules,
     snapshots,
+    taxConfigs: mergeOwnerMaps(serverState.taxConfigs, clientState.taxConfigs),
+    categoryBudgets: mergeOwnerMaps(serverState.categoryBudgets, clientState.categoryBudgets),
+    propertyValues,
   };
 }

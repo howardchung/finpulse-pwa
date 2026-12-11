@@ -11,7 +11,6 @@ import {
   KeyRound,
   Landmark,
   PiggyBank,
-  RefreshCw,
   Search,
   Target,
   WifiOff,
@@ -89,7 +88,6 @@ export const CaseysBudgetView: React.FC<CaseysBudgetViewProps> = ({
   const [loading, setLoading] = useState<boolean>(() => !loadCachedBudgetData());
   const [ownerLoading, setOwnerLoading] = useState<boolean>(false);
   const [wishlistLoading, setWishlistLoading] = useState<boolean>(() => !loadCachedWishlistData());
-  const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [ownerError, setOwnerError] = useState<string | null>(null);
   const [wishlistError, setWishlistError] = useState<string | null>(null);
@@ -144,7 +142,6 @@ export const CaseysBudgetView: React.FC<CaseysBudgetViewProps> = ({
 
   const syncAll = useCallback(
     async (isManual = false) => {
-      if (isManual) setRefreshing(true);
       setError(null);
       setOwnerError(null);
       setWishlistError(null);
@@ -189,7 +186,6 @@ export const CaseysBudgetView: React.FC<CaseysBudgetViewProps> = ({
       setLoading(false);
       setOwnerLoading(false);
       setWishlistLoading(false);
-      setRefreshing(false);
     },
     [onPullFromGitHub]
   );
@@ -288,16 +284,6 @@ export const CaseysBudgetView: React.FC<CaseysBudgetViewProps> = ({
                 <ExternalLink size={15} />
                 <span className="hide-xs">Sheet</span>
               </a>
-              <button
-                type="button"
-                className="icon-pill-btn"
-                onClick={() => void syncAll(true)}
-                disabled={refreshing}
-                aria-label="Refresh budget and bank data"
-              >
-                <RefreshCw size={15} className={refreshing ? 'spin' : ''} />
-                <span className="hide-xs">Sync</span>
-              </button>
             </div>
           </div>
 

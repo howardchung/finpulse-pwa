@@ -1,6 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  applyPropertyValuation,
+  type KingCountyPropertyResult,
+  type PropertyMetaLike,
+} from './property.js';
 
 export interface SimpleFinAccountsRequestOptions {
   startDate?: number | string | null;
@@ -146,7 +151,7 @@ export interface PersistedAccount {
   type: string;
   owner?: string;
   isManual?: boolean;
-  propertyMeta?: Record<string, unknown>;
+  propertyMeta?: PropertyMetaLike;
 }
 
 export interface PersistedTransaction {
@@ -195,6 +200,7 @@ export interface PersistedSyncedState {
   accounts: PersistedAccount[];
   transactions: PersistedTransaction[];
   snapshots: PersistedSnapshot[];
+  propertyValues?: Record<string, KingCountyPropertyResult>;
 }
 
 export interface PersistedUserState {
@@ -209,6 +215,8 @@ export interface PersistedUserState {
   manualAccounts?: PersistedAccount[];
   manualSnapshots?: PersistedSnapshot[];
   taxConfig?: Record<string, unknown>;
+  taxConfigs?: Record<string, Record<string, unknown>>;
+  categoryBudgets?: Record<string, Record<string, number | null>>;
 }
 
 export interface PersistedAppState {
@@ -225,6 +233,9 @@ export interface PersistedAppState {
   categoryOverrides?: Record<string, string>;
   snapshots: PersistedSnapshot[];
   taxConfig: Record<string, unknown>;
+  taxConfigs?: Record<string, Record<string, unknown>>;
+  categoryBudgets?: Record<string, Record<string, number | null>>;
+  propertyValues?: Record<string, KingCountyPropertyResult>;
 }
 
 export interface BackgroundSyncResult {
@@ -543,13 +554,18 @@ export function mergeSimpleFinIntoSyncedState(
 
   const allTransactions = Array.from(txMap.values()).sort((a, b) => b.timestamp - a.timestamp);
 
-  // Compute today's Net Worth snapshot including user's manual accounts & account type overrides
+  // Compute today's Net Worth snapshot including user's manual accounts & account type overrides.
+  // Apply the latest King County valuations so real estate is not valued at the add-time default.
+  const propertyValues = prev.propertyValues || {};
   const accountsForSnapshot: PersistedAccount[] = [
     ...syncedAccounts.map((a) => ({
       ...a,
       type: accountOverrides[a.id]?.type || a.type,
     })),
-    ...(userHint?.manualAccounts || []),
+    ...(userHint?.manualAccounts || []).map((acc) => {
+      const valuation = propertyValues[acc.id];
+      return valuation ? applyPropertyValuation(acc, valuation) : acc;
+    }),
   ];
 
   let assets = 0;
@@ -599,6 +615,7 @@ export function mergeSimpleFinIntoSyncedState(
     accounts: syncedAccounts,
     transactions: allTransactions,
     snapshots,
+    propertyValues: prev.propertyValues,
   };
 }
 

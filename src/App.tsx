@@ -6,7 +6,6 @@ import {
   LayoutDashboard,
   PieChart,
   Receipt,
-  RefreshCw,
   Settings2,
   Tags,
   TrendingUp,
@@ -30,8 +29,8 @@ import {
   saveServerState,
 } from './lib/storage';
 import { createDemoState } from './lib/demoData';
-import { hydrateGitHubConfigFromLocation, isGitHubConfigured } from './lib/githubClient';
-import { extractCategoryOverrides, replayCategorization } from './lib/stateSplit';
+import { hydrateGitHubConfigFromLocation } from './lib/githubClient';
+import { extractCategoryOverrides, replayCategorization, applyOwnerCategoryBudgets, getOwnerTaxConfig } from './lib/stateSplit';
 import { formatRelativeTime } from './lib/format';
 import { DashboardView } from './components/DashboardView';
 import { TransactionsView } from './components/TransactionsView';
@@ -98,11 +97,6 @@ function buildHash(tab: TabKey, owner: string): string {
   return qs ? `#/${tab}?${qs}` : `#/${tab}`;
 }
 
-interface BeforeInstallPromptEvent extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
-}
-
 const DEFAULT_OWNERS = ['Howard', 'Casey'];
 
 export const App: React.FC = () => {
@@ -142,9 +136,7 @@ export const App: React.FC = () => {
   }, []);
   const [showSyncModal, setShowSyncModal] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
-  const [quickSyncing, setQuickSyncing] = useState(false);
   const [isOffline, setIsOffline] = useState(() => !navigator.onLine);
-  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [serverSyncStatus, setServerSyncStatus] = useState<'loading' | 'saved' | 'saving' | 'offline'>('loading');
   const hydratedFromServerRef = useRef(false);
   const skipNextServerSaveRef = useRef(false);
@@ -297,23 +289,6 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // PWA install prompt listener
-  useEffect(() => {
-    const handler = (e: Event) => {
-      e.preventDefault();
-      setInstallPrompt(e as BeforeInstallPromptEvent);
-    };
-    window.addEventListener('beforeinstallprompt', handler);
-    return () => window.removeEventListener('beforeinstallprompt', handler);
-  }, []);
-
-  const handleInstallPwa = async () => {
-    if (!installPrompt) return;
-    await installPrompt.prompt();
-    await installPrompt.userChoice;
-    setInstallPrompt(null);
-  };
-
   const pullLatestFromGitHub = async () => {
     const res = await fetchServerState();
     hydratedFromServerRef.current = true;
@@ -324,21 +299,6 @@ export const App: React.FC = () => {
       setState(res.state);
       saveAppState(res.state);
       setServerSyncStatus('saved');
-    }
-  };
-
-  const handleQuickSync = async () => {
-    if (!isGitHubConfigured()) {
-      setShowSyncModal(true);
-      return;
-    }
-    setQuickSyncing(true);
-    try {
-      await pullLatestFromGitHub();
-    } catch {
-      setShowSyncModal(true);
-    } finally {
-      setQuickSyncing(false);
     }
   };
 
@@ -486,6 +446,8 @@ export const App: React.FC = () => {
       accounts,
       transactions,
       snapshots: allMatchOwner ? state.snapshots : [],
+      categories: applyOwnerCategoryBudgets(state.categories, state.categoryBudgets, selectedOwner),
+      taxConfig: getOwnerTaxConfig(state, selectedOwner),
     };
   }, [state, selectedOwner]);
 
@@ -534,27 +496,69 @@ export const App: React.FC = () => {
   };
 
   const handleUpdateTaxConfig = (patch: Partial<TaxConfig>) => {
-    setState((prev) => ({
-      ...prev,
-      taxConfig: { ...prev.taxConfig, ...patch },
-    }));
+    setState((prev) => {
+      if (selectedOwner === 'All') {
+        return { ...prev, taxConfig: { ...prev.taxConfig, ...patch } };
+      }
+      const current = prev.taxConfigs?.[selectedOwner] ?? prev.taxConfig;
+      return {
+        ...prev,
+        taxConfigs: {
+          ...(prev.taxConfigs || {}),
+          [selectedOwner]: { ...current, ...patch },
+        },
+      };
+    });
   };
 
   const handleAddCategory = (cat: Omit<Category, 'id'>) => {
     const id = `cat_${Date.now()}`;
-    setState((prev) => ({
-      ...prev,
-      categories: [...prev.categories, { ...cat, id }],
-    }));
+    const { monthlyBudget, ...rest } = cat;
+    setState((prev) => {
+      const base: Category = {
+        ...rest,
+        id,
+        // In the All view the budget is shared; for a specific owner it lives
+        // in that owner's budget map so other owners are unaffected.
+        monthlyBudget: selectedOwner === 'All' ? monthlyBudget : undefined,
+      };
+      if (selectedOwner === 'All') {
+        return { ...prev, categories: [...prev.categories, base] };
+      }
+      const ownerBudgets = { ...(prev.categoryBudgets?.[selectedOwner] || {}) };
+      if (monthlyBudget !== undefined) ownerBudgets[id] = monthlyBudget;
+      return {
+        ...prev,
+        categories: [...prev.categories, base],
+        categoryBudgets: {
+          ...(prev.categoryBudgets || {}),
+          [selectedOwner]: ownerBudgets,
+        },
+      };
+    });
   };
 
   const handleUpdateCategoryBudget = (categoryId: string, monthlyBudget: number | undefined) => {
-    setState((prev) => ({
-      ...prev,
-      categories: prev.categories.map((c) =>
-        c.id === categoryId ? { ...c, monthlyBudget } : c
-      ),
-    }));
+    setState((prev) => {
+      if (selectedOwner === 'All') {
+        return {
+          ...prev,
+          categories: prev.categories.map((c) =>
+            c.id === categoryId ? { ...c, monthlyBudget } : c
+          ),
+        };
+      }
+      const ownerBudgets = { ...(prev.categoryBudgets?.[selectedOwner] || {}) };
+      // null records an explicit clear so it does not fall back to the shared budget
+      ownerBudgets[categoryId] = monthlyBudget ?? null;
+      return {
+        ...prev,
+        categoryBudgets: {
+          ...(prev.categoryBudgets || {}),
+          [selectedOwner]: ownerBudgets,
+        },
+      };
+    });
   };
 
   const handleDeleteCategory = (categoryId: string) => {
@@ -569,12 +573,23 @@ export const App: React.FC = () => {
       const replayed = replayCategorization(prev.transactions, nextRules, nextOverrides).map((t) =>
         t.categoryId === categoryId ? { ...t, categoryId: 'uncategorized' } : t
       );
+      let categoryBudgets = prev.categoryBudgets;
+      if (categoryBudgets) {
+        categoryBudgets = Object.fromEntries(
+          Object.entries(categoryBudgets).map(([owner, budgets]) => {
+            const next = { ...budgets };
+            delete next[categoryId];
+            return [owner, next];
+          })
+        );
+      }
       return {
         ...prev,
         categories: prev.categories.filter((c) => c.id !== categoryId),
         rules: nextRules,
         categoryOverrides: nextOverrides,
         transactions: replayed,
+        categoryBudgets,
       };
     });
   };
@@ -623,7 +638,6 @@ export const App: React.FC = () => {
   };
 
   const currentNav = NAV_ITEMS.find((n) => n.key === tab) || NAV_ITEMS[0];
-  const hasSyncConfig = Boolean(state.accessUrl || isGitHubConfigured());
 
   if (tab === 'caseys-budget') {
     return (
@@ -662,14 +676,6 @@ export const App: React.FC = () => {
               </button>
             );
           })}
-          <div style={{ borderTop: '1px solid rgba(255, 255, 255, 0.08)', margin: '8px 4px 4px' }} />
-          <button
-            className="nav-item"
-            onClick={openCaseysBudget}
-          >
-            <Wallet size={17} />
-            Casey&rsquo;s Budget
-          </button>
         </nav>
 
         <div className="sidebar-footer">
@@ -692,18 +698,6 @@ export const App: React.FC = () => {
               ? 'Loading...'
               : 'Local cache (offline)'}
           </div>
-          <button
-            className="btn"
-            style={{
-              background: 'rgba(255,255,255,0.08)',
-              borderColor: 'rgba(255,255,255,0.12)',
-              color: '#fff',
-              width: '100%',
-            }}
-            onClick={() => setShowSyncModal(true)}
-          >
-            <Settings2 size={14} /> SimpleFIN Settings
-          </button>
         </div>
       </aside>
 
@@ -712,13 +706,6 @@ export const App: React.FC = () => {
         <header className="topbar">
           <div className="topbar-title-row">
             <h1 className="topbar-title">{currentNav.label}</h1>
-            <button
-              className="btn btn-sm mobile-only"
-              onClick={openCaseysBudget}
-              title="Open Casey's Budget"
-            >
-              <Wallet size={13} /> Casey&rsquo;s Budget
-            </button>
           </div>
           <div className="topbar-actions">
             <label className="topbar-owner">
@@ -742,11 +729,6 @@ export const App: React.FC = () => {
                 <WifiOff size={12} /> <span className="hide-mobile">Offline Mode</span>
               </span>
             )}
-            {installPrompt && (
-              <button className="btn btn-sm" onClick={handleInstallPwa} title="Install App">
-                <Download size={13} /> <span className="hide-mobile">Install App</span>
-              </button>
-            )}
             <button
               className="btn btn-sm"
               onClick={() => setShowExportModal(true)}
@@ -765,14 +747,11 @@ export const App: React.FC = () => {
             </button>
             <button
               className="btn btn-primary btn-sm"
-              onClick={handleQuickSync}
-              disabled={quickSyncing || isOffline}
+              onClick={openCaseysBudget}
+              title="Open Casey's Budget"
+              aria-label="Open Casey's Budget"
             >
-              <RefreshCw size={13} className={quickSyncing ? 'spin' : ''} />
-              <span>
-                {hasSyncConfig ? (quickSyncing ? 'Syncing...' : 'Sync') : 'Connect'}
-                {!quickSyncing && <span className="hide-mobile"> SimpleFIN</span>}
-              </span>
+              <Wallet size={13} /> <span className="hide-mobile">Casey&rsquo;s Budget</span>
             </button>
           </div>
         </header>
@@ -826,7 +805,7 @@ export const App: React.FC = () => {
           )}
           {tab === 'categories' && (
             <CategoriesView
-              state={state}
+              state={scopedState}
               onAddCategory={handleAddCategory}
               onUpdateCategoryBudget={handleUpdateCategoryBudget}
               onDeleteCategory={handleDeleteCategory}

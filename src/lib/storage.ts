@@ -244,6 +244,7 @@ export function parseImportedState(rawJson: string, currentAccessUrl: string): A
     snapshots: Array.isArray(parsed.snapshots) ? parsed.snapshots : [],
     syncErrors: [],
     taxConfig: { ...base.taxConfig, ...(parsed.taxConfig || {}) },
+    propertyValues: parsed.propertyValues || {},
   };
   merged.categoryOverrides = extractCategoryOverrides(merged);
   return merged;

@@ -12,7 +12,7 @@ import {
   YAxis,
 } from 'recharts';
 import { ArrowDown, ArrowUp, ArrowUpDown, X } from 'lucide-react';
-import type { AppState, Transaction } from '../types';
+import type { AppState } from '../types';
 import {
   aggregateByCategory,
   aggregateByMerchant,
@@ -32,19 +32,28 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
 }) => {
   const [groupBy, setGroupBy] = useState<'category' | 'merchant'>('category');
   const [flowMode, setFlowMode] = useState<'expense' | 'income'>('expense');
-  const [timeframe, setTimeframe] = useState<TimeframeKey>('3m');
+  const [timeframe, setTimeframe] = useState<TimeframeKey>('this_month');
   const [drilldownSort, setDrilldownSort] = useState<
     'date_desc' | 'date_asc' | 'amount_abs_desc' | 'amount_asc' | 'amount_desc'
   >('date_desc');
   const [selectedDrilldown, setSelectedDrilldown] = useState<{
     title: string;
-    transactions: Transaction[];
+    txIds: string[];
   } | null>(null);
 
   const filteredTxs = useMemo(
     () => filterTransactionsByTimeframe(state.transactions, timeframe),
     [state.transactions, timeframe]
   );
+
+  // Keep the drilldown keyed by transaction id and re-derive from current
+  // state, so recategorizing a transaction updates its row immediately instead
+  // of showing the stale snapshot captured when the row was clicked.
+  const drilldownTxs = useMemo(() => {
+    if (!selectedDrilldown) return [];
+    const ids = new Set(selectedDrilldown.txIds);
+    return state.transactions.filter((tx) => ids.has(tx.id));
+  }, [selectedDrilldown, state.transactions]);
 
   const categoryRows = useMemo(
     () => aggregateByCategory(filteredTxs, state.categories, flowMode),
@@ -65,8 +74,7 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
   const isSingleMonth = timeframe === 'this_month' || timeframe === 'last_month';
 
   const sortedDrilldownTxs = useMemo(() => {
-    if (!selectedDrilldown) return [];
-    return [...selectedDrilldown.transactions].sort((a, b) => {
+    return [...drilldownTxs].sort((a, b) => {
       switch (drilldownSort) {
         case 'date_asc':
           return a.timestamp - b.timestamp;
@@ -81,7 +89,7 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
           return b.timestamp - a.timestamp;
       }
     });
-  }, [selectedDrilldown, drilldownSort]);
+  }, [drilldownTxs, drilldownSort]);
 
   return (
     <>
@@ -231,9 +239,8 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
                 <tr>
                   <th>{groupBy === 'category' ? 'Category' : 'Merchant'}</th>
                   <th className="text-right">Txns</th>
-                  <th className="text-right">Avg</th>
-                  <th className="text-right">Share</th>
                   <th className="text-right">Total</th>
+                  <th className="text-right">Share</th>
                 </tr>
               </thead>
               <tbody>
@@ -250,7 +257,7 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
                           onClick={() =>
                             setSelectedDrilldown({
                               title: row.name,
-                              transactions: row.transactions,
+                              txIds: row.transactions.map((tx) => tx.id),
                             })
                           }
                         >
@@ -277,11 +284,10 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
                             )}
                           </td>
                           <td className="text-right num text-muted">{row.count}</td>
-                          <td className="text-right num text-muted">{formatCurrency(row.average)}</td>
-                          <td className="text-right num">{formatPercent(row.percentOfTotal)}</td>
                           <td className="text-right num" style={{ fontWeight: 700 }}>
                             {formatCurrency(row.total)}
                           </td>
+                          <td className="text-right num">{formatPercent(row.percentOfTotal)}</td>
                         </tr>
                       );
                     })
@@ -292,7 +298,7 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
                         onClick={() =>
                           setSelectedDrilldown({
                             title: row.merchant,
-                            transactions: row.transactions,
+                            txIds: row.transactions.map((tx) => tx.id),
                           })
                         }
                       >
@@ -307,11 +313,10 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
                           </div>
                         </td>
                         <td className="text-right num text-muted">{row.count}</td>
-                        <td className="text-right num text-muted">{formatCurrency(row.average)}</td>
-                        <td className="text-right num">{formatPercent(row.percentOfTotal)}</td>
                         <td className="text-right num" style={{ fontWeight: 700 }}>
                           {formatCurrency(row.total)}
                         </td>
+                        <td className="text-right num">{formatPercent(row.percentOfTotal)}</td>
                       </tr>
                     ))}
               </tbody>
@@ -327,7 +332,7 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
             <div>
               <h3 className="card-title">Transactions for {selectedDrilldown.title}</h3>
               <p className="card-subtitle">
-                {selectedDrilldown.transactions.length} matching transactions — click any category to recategorize
+                {drilldownTxs.length} matching transactions — click any category to recategorize
               </p>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

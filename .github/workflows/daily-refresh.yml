@@ -1,4 +1,4 @@
-name: Daily SimpleFIN & S&P 500 Refresh
+name: Daily SimpleFIN, Property & S&P 500 Refresh
 
 on:
   schedule:
@@ -28,7 +28,7 @@ jobs:
       - name: Build refresh scripts
         run: npm run build:scripts
 
-      - name: Run SimpleFIN & S&P 500 refresh
+      - name: Run SimpleFIN, King County & S&P 500 refresh
         env:
           GITHUB_DATA_REPO: ${{ github.repository }}
           GITHUB_DATA_TOKEN: ${{ secrets.GITHUB_TOKEN }}

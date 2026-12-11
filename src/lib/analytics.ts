@@ -91,6 +91,8 @@ export function formatMonthLabel(ym: string): string {
 /**
  * Computes monthly income, spending, net cash flow, and savings rate.
  * Excludes transfer categories so internal moves & CC payments don't double-count.
+ * Refunds on expense categories net against spend, so spend is signed and can be
+ * negative in a month with more refunds than purchases.
  */
 export function computeMonthlyCashFlow(
   transactions: Transaction[],
@@ -109,23 +111,15 @@ export function computeMonthlyCashFlow(
   }
 
   for (const tx of transactions) {
-    const cat = catMap.get(tx.categoryId);
-    if (cat?.kind === 'transfer') continue;
-
     const key = tx.date.slice(0, 7);
     const bucket = buckets.get(key);
     if (!bucket) continue;
 
-    if (tx.amount >= 0) {
-      if (cat?.kind === 'expense') {
-        // Refunds/reimbursements on an expense category reduce spend rather than inflating income
-        bucket.spend = Math.max(0, bucket.spend - tx.amount);
-      } else {
-        bucket.income += tx.amount;
-      }
-    } else {
-      bucket.spend += Math.abs(tx.amount);
-    }
+    const cat = catMap.get(tx.categoryId);
+    // Signed contributions make this order-independent: a refund always nets
+    // against spend instead of being clamped away based on processing order.
+    bucket.income += flowAmount(tx, cat, 'income') ?? 0;
+    bucket.spend += flowAmount(tx, cat, 'expense') ?? 0;
   }
 
   return Array.from(buckets.entries())
@@ -145,7 +139,68 @@ export function computeMonthlyCashFlow(
 }
 
 /**
- * Aggregates transactions by category for expenses or income.
+ * Signed amount a transaction contributes to a flow mode. Shared by the
+ * category & merchant aggregations so both net refunds exactly like
+ * `computeMonthlyCashFlow`:
+ * - Transfers are excluded.
+ * - Expense mode: outflows plus positive amounts booked to an expense category
+ *   (refunds/reimbursements) contribute as negative spend.
+ * - Income mode: inflows not booked to an expense category, so a refund is not
+ *   double-counted as income.
+ * Returns null when the transaction does not belong to the flow.
+ */
+function flowAmount(
+  tx: Transaction,
+  cat: Category | undefined,
+  mode: 'expense' | 'income'
+): number | null {
+  if (cat?.kind === 'transfer') return null;
+  if (mode === 'expense') {
+    if (tx.amount < 0) return -tx.amount;
+    return tx.amount > 0 && cat?.kind === 'expense' ? -tx.amount : null;
+  }
+  return tx.amount > 0 && cat?.kind !== 'expense' ? tx.amount : null;
+}
+
+export interface CashFlowSummary {
+  income: number;
+  spend: number;
+  net: number;
+  savingsRate: number;
+}
+
+/**
+ * Signed income/spend summary for an arbitrary set of transactions. Shares
+ * `flowAmount` with `computeMonthlyCashFlow` and the category/merchant
+ * aggregations so refund attribution is identical everywhere.
+ */
+export function summarizeCashFlow(
+  transactions: Transaction[],
+  categories: Category[]
+): CashFlowSummary {
+  const catMap = new Map(categories.map((c) => [c.id, c]));
+  let income = 0;
+  let spend = 0;
+
+  for (const tx of transactions) {
+    const cat = catMap.get(tx.categoryId);
+    income += flowAmount(tx, cat, 'income') ?? 0;
+    spend += flowAmount(tx, cat, 'expense') ?? 0;
+  }
+
+  const net = income - spend;
+  return {
+    income: Math.round(income * 100) / 100,
+    spend: Math.round(spend * 100) / 100,
+    net: Math.round(net * 100) / 100,
+    savingsRate: income > 0 ? Math.round((net / income) * 1000) / 10 : 0,
+  };
+}
+
+/**
+ * Aggregates transactions by category for expenses or income. Refunds on
+ * expense categories net against spend instead of being ignored or counted as
+ * income; transfers are always excluded.
  */
 export function aggregateByCategory(
   transactions: Transaction[],
@@ -157,9 +212,7 @@ export function aggregateByCategory(
 
   for (const tx of transactions) {
     const cat = catMap.get(tx.categoryId);
-    if (cat?.kind === 'transfer') continue;
-    if (mode === 'expense' && tx.amount >= 0) continue;
-    if (mode === 'income' && tx.amount <= 0) continue;
+    if (flowAmount(tx, cat, mode) === null) continue;
 
     const list = groups.get(tx.categoryId) || [];
     list.push(tx);
@@ -176,7 +229,10 @@ export function aggregateByCategory(
       kind: mode,
       color: '#94a3b8',
     };
-    const total = txs.reduce((sum, t) => sum + Math.abs(t.amount), 0);
+    const total = txs.reduce((sum, t) => {
+      const amount = flowAmount(t, catMap.get(t.categoryId), mode);
+      return sum + (amount ?? 0);
+    }, 0);
     grandTotal += total;
     rows.push({
       categoryId,
@@ -202,6 +258,8 @@ export function aggregateByCategory(
 
 /**
  * Aggregates transactions by normalized merchant name for expenses or income.
+ * Uses the same refund-netting rules as `aggregateByCategory` so both views
+ * report identical totals.
  */
 export function aggregateByMerchant(
   transactions: Transaction[],
@@ -213,9 +271,7 @@ export function aggregateByMerchant(
 
   for (const tx of transactions) {
     const cat = catMap.get(tx.categoryId);
-    if (cat?.kind === 'transfer') continue;
-    if (mode === 'expense' && tx.amount >= 0) continue;
-    if (mode === 'income' && tx.amount <= 0) continue;
+    if (flowAmount(tx, cat, mode) === null) continue;
 
     const key = tx.merchant || 'Unknown Merchant';
     const list = groups.get(key) || [];
@@ -227,7 +283,10 @@ export function aggregateByMerchant(
   const rows: MerchantAggregate[] = [];
 
   for (const [merchant, txs] of groups.entries()) {
-    const total = txs.reduce((sum, t) => sum + Math.abs(t.amount), 0);
+    const total = txs.reduce((sum, t) => {
+      const amount = flowAmount(t, catMap.get(t.categoryId), mode);
+      return sum + (amount ?? 0);
+    }, 0);
     grandTotal += total;
 
     // Pick most frequent category for this merchant

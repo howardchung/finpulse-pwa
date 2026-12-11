@@ -201,10 +201,6 @@ body {
   display: contents;
 }
 
-.mobile-only {
-  display: none;
-}
-
 .topbar-title {
   margin: 0;
   font-size: 20px;
@@ -268,10 +264,6 @@ body {
 
   .topbar-actions {
     gap: 6px;
-  }
-
-  .mobile-only {
-    display: inline-flex;
   }
 
   .topbar-title-row {

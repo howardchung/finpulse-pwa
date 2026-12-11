@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { Account, PropertyValuation, Transaction } from '../types';
 import { DEFAULT_CATEGORIES, matchCategory, normalizeMerchant } from '../lib/categories';
 import {
   aggregateByCategory,
@@ -7,6 +8,7 @@ import {
   computeCurrentNetWorth,
   computeInvestmentYtdPerformance,
   computeMonthlyCashFlow,
+  summarizeCashFlow,
 } from '../lib/analytics';
 import {
   AVAILABLE_TAX_YEARS,
@@ -16,11 +18,13 @@ import {
 } from '../lib/tax';
 import { createDemoState } from '../lib/demoData';
 import { extractGitHubConfigFromUrl } from '../lib/githubClient';
-import { buildKingCountyWhereClause } from '../lib/property';
+import { buildKingCountyWhereClause, lookupKingCountyProperty } from '../lib/property';
 import {
+  applyOwnerCategoryBudgets,
   composeAppState,
   extractSyncedState,
   extractUserState,
+  getOwnerTaxConfig,
   replayCategorization,
 } from '../lib/stateSplit';
 import {
@@ -31,6 +35,48 @@ import {
   validateHttpsUrl,
 } from '../../scripts/sync';
 import { mergeConflictingStates, type RevisionedAppState } from '../../scripts/merge';
+
+function makeTx(
+  id: string,
+  amount: number,
+  categoryId: string,
+  merchant: string,
+  date = '2026-01-05',
+  timestamp = 1
+): Transaction {
+  return {
+    id,
+    accountId: 'acc',
+    accountName: 'Checking',
+    date,
+    timestamp,
+    amount,
+    description: merchant,
+    payee: '',
+    merchant,
+    pending: false,
+    categoryId,
+  };
+}
+
+function makeValuation(
+  fetchedAt: number,
+  totalValue: number,
+  pin = '1234567890'
+): PropertyValuation {
+  return {
+    pin,
+    address: '123 MAIN ST',
+    city: 'SEATTLE',
+    zip: '98101',
+    landValue: totalValue * 0.6,
+    improvementValue: totalValue * 0.4,
+    totalValue,
+    propertyUse: 'SFR',
+    lotSqFt: 5000,
+    fetchedAt,
+  };
+}
 
 describe('SimpleFIN proxy helpers', () => {
   it('decodes valid Base64 Setup Token to HTTPS claim URL', () => {
@@ -123,6 +169,89 @@ describe('Analytics & Net Worth', () => {
     const catSum = byCat.reduce((s, r) => s + r.total, 0);
     const merchSum = byMerch.reduce((s, r) => s + r.total, 0);
     expect(Math.abs(catSum - merchSum)).toBeLessThan(1);
+  });
+
+  it('nets refunds into category and merchant spending consistently', () => {
+    const transactions: Transaction[] = [
+      makeTx('t1', -100, 'shopping', 'Store'), // purchase
+      makeTx('t2', 30, 'shopping', 'Store'), // refund on the same expense category
+      makeTx('t3', 5000, 'salary', 'Employer'), // income
+      makeTx('t4', 2100, 'transfer', 'Chase'), // credit-card payment (transfer)
+    ];
+
+    const byCat = aggregateByCategory(transactions, DEFAULT_CATEGORIES, 'expense');
+    const byMerch = aggregateByMerchant(transactions, DEFAULT_CATEGORIES, 'expense');
+
+    // Refund reduces spend rather than being ignored
+    const shopping = byCat.find((r) => r.categoryId === 'shopping');
+    expect(shopping?.total).toBe(70);
+    expect(shopping?.count).toBe(2);
+
+    const store = byMerch.find((r) => r.merchant === 'Store');
+    expect(store?.total).toBe(70);
+    expect(store?.count).toBe(2);
+
+    // Category and merchant spending views agree
+    expect(byCat.reduce((s, r) => s + r.total, 0)).toBeCloseTo(
+      byMerch.reduce((s, r) => s + r.total, 0),
+      2
+    );
+
+    // Income and transfer amounts do not appear as spend
+    expect(byCat.find((r) => r.categoryId === 'salary')).toBeUndefined();
+    expect(byCat.find((r) => r.categoryId === 'transfer')).toBeUndefined();
+    expect(byMerch.find((r) => r.merchant === 'Employer')).toBeUndefined();
+    expect(byMerch.find((r) => r.merchant === 'Chase')).toBeUndefined();
+
+    // Refunds are not double-counted as income
+    const incomeByCat = aggregateByCategory(transactions, DEFAULT_CATEGORIES, 'income');
+    const incomeByMerch = aggregateByMerchant(transactions, DEFAULT_CATEGORIES, 'income');
+    expect(incomeByCat.find((r) => r.categoryId === 'shopping')).toBeUndefined();
+    expect(incomeByCat.find((r) => r.categoryId === 'salary')?.total).toBe(5000);
+    expect(incomeByMerch.find((r) => r.merchant === 'Employer')?.total).toBe(5000);
+    expect(incomeByMerch.find((r) => r.merchant === 'Store')).toBeUndefined();
+  });
+
+  it('nets refunds in cash flow regardless of transaction order', () => {
+    const purchase = makeTx('p1', -100, 'shopping', 'Store', '2026-01-10', 10);
+    const refund = makeTx('p2', 30, 'shopping', 'Store', '2026-01-20', 20);
+    const referenceDate = new Date(2026, 0, 25);
+
+    const forward = computeMonthlyCashFlow(
+      [purchase, refund],
+      DEFAULT_CATEGORIES,
+      1,
+      referenceDate
+    );
+    const reversed = computeMonthlyCashFlow(
+      [refund, purchase],
+      DEFAULT_CATEGORIES,
+      1,
+      referenceDate
+    );
+
+    // A later refund must reduce spend even when it is processed first
+    expect(forward[0].spend).toBe(70);
+    expect(reversed[0].spend).toBe(70);
+    expect(forward[0].income).toBe(0);
+
+    // A month with more refunds than purchases reports negative net spend
+    const refundOnly = computeMonthlyCashFlow(
+      [refund],
+      DEFAULT_CATEGORIES,
+      1,
+      referenceDate
+    );
+    expect(refundOnly[0].spend).toBe(-30);
+    expect(refundOnly[0].net).toBe(30);
+
+    // The shared YTD/summary helper attributes refunds the same way
+    expect(summarizeCashFlow([refund, purchase], DEFAULT_CATEGORIES)).toEqual({
+      income: 0,
+      spend: 70,
+      net: -70,
+      savingsRate: 0,
+    });
   });
 
   it('computes current net worth and builds historical series', () => {
@@ -428,6 +557,12 @@ describe('GitHub Actions refresh & conflict merge', () => {
       ...initial,
       revision: 2,
       lastSyncedAt: Date.now() + 10000,
+      taxConfigs: {
+        Howard: { ...DEFAULT_TAX_CONFIG, filingStatus: 'mfj' },
+      },
+      categoryBudgets: {
+        Howard: { housing: 1111 },
+      },
       transactions: [
         {
           id: 'overnight_tx_999',
@@ -452,6 +587,12 @@ describe('GitHub Actions refresh & conflict merge', () => {
       rules: [
         { id: 'r_client', pattern: 'acme', categoryId: 'business_exp', matchField: 'any' },
       ],
+      taxConfigs: {
+        Casey: { ...DEFAULT_TAX_CONFIG, filingStatus: 'single' },
+      },
+      categoryBudgets: {
+        Casey: { housing: 2222 },
+      },
       transactions: initial.transactions.map((t) =>
         t.id === firstTx.id ? { ...t, categoryId: 'travel', manualCategory: true } : t
       ),
@@ -463,6 +604,11 @@ describe('GitHub Actions refresh & conflict merge', () => {
     expect(mergedFirst?.categoryId).toBe('travel');
     expect(mergedFirst?.manualCategory).toBe(true);
     expect(merged.rules.some((r) => r.pattern === 'acme')).toBe(true);
+    // Per-owner config from both sides survives the merge
+    expect(merged.taxConfigs?.Howard.filingStatus).toBe('mfj');
+    expect(merged.taxConfigs?.Casey.filingStatus).toBe('single');
+    expect(merged.categoryBudgets?.Howard.housing).toBe(1111);
+    expect(merged.categoryBudgets?.Casey.housing).toBe(2222);
   });
 
   it('extracts GitHub token from query or hash URL and strips it cleanly', () => {
@@ -551,6 +697,56 @@ describe('Two-file split (synced.json + user.json)', () => {
     expect(composed.snapshots.some((s) => s.date === '2025-01-01' && s.source === 'manual')).toBe(true);
   });
 
+  it('splits tax and category budget config per owner', () => {
+    const demo = createDemoState();
+    const housingShared = demo.categories.find((c) => c.id === 'housing')?.monthlyBudget;
+    const groceriesShared = demo.categories.find((c) => c.id === 'groceries')?.monthlyBudget;
+    const categoryBudgets = {
+      Howard: { housing: 3000, groceries: null },
+      Casey: { housing: 1800 },
+    };
+
+    const howardCats = applyOwnerCategoryBudgets(demo.categories, categoryBudgets, 'Howard');
+    expect(howardCats.find((c) => c.id === 'housing')?.monthlyBudget).toBe(3000);
+    // null explicitly clears the inherited shared budget
+    expect(howardCats.find((c) => c.id === 'groceries')?.monthlyBudget).toBeUndefined();
+
+    const caseyCats = applyOwnerCategoryBudgets(demo.categories, categoryBudgets, 'Casey');
+    expect(caseyCats.find((c) => c.id === 'housing')?.monthlyBudget).toBe(1800);
+    // Untouched categories fall back to the shared budget
+    expect(caseyCats.find((c) => c.id === 'groceries')?.monthlyBudget).toBe(groceriesShared);
+
+    // "All" keeps the shared defaults
+    const allCats = applyOwnerCategoryBudgets(demo.categories, categoryBudgets, 'All');
+    expect(allCats.find((c) => c.id === 'housing')?.monthlyBudget).toBe(housingShared);
+
+    const taxConfigs = {
+      Howard: { ...DEFAULT_TAX_CONFIG, filingStatus: 'mfj' as const },
+      Casey: { ...DEFAULT_TAX_CONFIG, filingStatus: 'single' as const },
+    };
+    expect(
+      getOwnerTaxConfig({ taxConfig: DEFAULT_TAX_CONFIG, taxConfigs }, 'Howard').filingStatus
+    ).toBe('mfj');
+    expect(
+      getOwnerTaxConfig({ taxConfig: DEFAULT_TAX_CONFIG, taxConfigs }, 'Casey').filingStatus
+    ).toBe('single');
+    // New owners and the All view fall back to the shared config
+    expect(getOwnerTaxConfig({ taxConfig: DEFAULT_TAX_CONFIG, taxConfigs }, 'Alex')).toBe(
+      DEFAULT_TAX_CONFIG
+    );
+    expect(getOwnerTaxConfig({ taxConfig: DEFAULT_TAX_CONFIG, taxConfigs }, 'All')).toBe(
+      DEFAULT_TAX_CONFIG
+    );
+
+    // Round-trip through user.json preserves the per-owner maps
+    const user = extractUserState({ ...demo, taxConfigs, categoryBudgets });
+    expect(user.taxConfigs?.Howard.filingStatus).toBe('mfj');
+    expect(user.categoryBudgets?.Howard.housing).toBe(3000);
+    const composed = composeAppState(extractSyncedState(demo), user);
+    expect(composed.taxConfigs?.Casey.filingStatus).toBe('single');
+    expect(composed.categoryBudgets?.Casey.housing).toBe(1800);
+  });
+
   it('replayCategorization clears manualCategory when an override is removed', () => {
     const demo = createDemoState(new Date('2026-06-15T12:00:00Z'));
     const tx = { ...demo.transactions[0], categoryId: 'charity', manualCategory: true };
@@ -615,5 +811,187 @@ describe('Two-file split (synced.json + user.json)', () => {
     expect(nextSynced.snapshots[0].netWorth).toBe(510000);
     // Raw transaction has no manualCategory flag
     expect(nextSynced.transactions[0].manualCategory).toBeUndefined();
+  });
+
+  it('overlays daily King County valuations on add-time property defaults', () => {
+    const base = createDemoState(new Date('2026-06-15T12:00:00Z'));
+    const addedAt = Date.parse('2026-01-10T00:00:00Z');
+    const dailyFetchedAt = Date.parse('2026-06-15T08:00:00Z');
+    const property: Account = {
+      id: 'manual_prop_1',
+      name: '123 Main St',
+      institution: 'King County Assessor',
+      currency: 'USD',
+      balance: 500000,
+      balanceDate: Math.floor(addedAt / 1000),
+      type: 'real_estate',
+      isManual: true,
+      propertyMeta: {
+        address: '123 MAIN ST',
+        pin: '1234567890',
+        landValue: 300000,
+        improvementValue: 200000,
+        source: 'king_county',
+        lastAssessedAt: addedAt,
+      },
+    };
+    const state = { ...base, accounts: [property], transactions: [], snapshots: [] };
+    const user = extractUserState(state);
+    const synced = {
+      ...extractSyncedState(state),
+      propertyValues: { manual_prop_1: makeValuation(dailyFetchedAt, 600000) },
+    };
+
+    const composed = composeAppState(synced, user);
+    const acc = composed.accounts.find((a) => a.id === 'manual_prop_1');
+    expect(acc?.balance).toBe(600000);
+    expect(acc?.propertyMeta?.landValue).toBe(360000);
+    expect(acc?.propertyMeta?.improvementValue).toBe(240000);
+    expect(acc?.propertyMeta?.lastAssessedAt).toBe(dailyFetchedAt);
+    expect(acc?.propertyMeta?.source).toBe('king_county');
+  });
+
+  it('keeps manually-managed properties and newer manual refreshes intact', () => {
+    const base = createDemoState(new Date('2026-06-15T12:00:00Z'));
+    const dailyFetchedAt = Date.parse('2026-06-15T08:00:00Z');
+    const newerRefresh = Date.parse('2026-06-15T10:00:00Z');
+    const manualProperty: Account = {
+      id: 'manual_prop_manual',
+      name: 'Manual Home',
+      institution: 'Manual',
+      currency: 'USD',
+      balance: 480000,
+      balanceDate: 1,
+      type: 'real_estate',
+      isManual: true,
+      propertyMeta: { address: '1 MAIN ST', source: 'manual' },
+    };
+    const recentlyRefreshed: Account = {
+      id: 'manual_prop_recent',
+      name: 'Recent Home',
+      institution: 'King County Assessor',
+      currency: 'USD',
+      balance: 625000,
+      balanceDate: Math.floor(newerRefresh / 1000),
+      type: 'real_estate',
+      isManual: true,
+      propertyMeta: {
+        address: '2 MAIN ST',
+        source: 'king_county',
+        lastAssessedAt: newerRefresh,
+      },
+    };
+    const state = {
+      ...base,
+      accounts: [manualProperty, recentlyRefreshed],
+      transactions: [],
+      snapshots: [],
+    };
+    const user = extractUserState(state);
+    const synced = {
+      ...extractSyncedState(state),
+      propertyValues: {
+        manual_prop_manual: makeValuation(dailyFetchedAt, 999000, '1111111111'),
+        manual_prop_recent: makeValuation(dailyFetchedAt, 610000, '2222222222'),
+      },
+    };
+
+    const composed = composeAppState(synced, user);
+    expect(composed.accounts.find((a) => a.id === 'manual_prop_manual')?.balance).toBe(480000);
+    expect(composed.accounts.find((a) => a.id === 'manual_prop_recent')?.balance).toBe(625000);
+  });
+
+  it('uses refreshed property values in the net worth snapshot and preserves them', () => {
+    const syncedAt = new Date('2026-06-15T12:00:00Z').getTime();
+    const valuation = makeValuation(syncedAt - 1000, 750000);
+    const nextSynced = mergeSimpleFinIntoSyncedState(
+      {
+        version: 1,
+        demoMode: false,
+        lastSyncedAt: null,
+        syncErrors: [],
+        accounts: [],
+        transactions: [],
+        snapshots: [],
+        propertyValues: { manual_house: valuation },
+      },
+      { accounts: [] },
+      syncedAt,
+      {
+        version: 1,
+        manualAccounts: [
+          {
+            id: 'manual_house',
+            name: 'Home',
+            institution: 'King County Assessor',
+            currency: 'USD',
+            balance: 500000,
+            balanceDate: 1,
+            type: 'real_estate',
+            isManual: true,
+            propertyMeta: {
+              address: '123 MAIN ST',
+              pin: '1234567890',
+              source: 'king_county',
+              lastAssessedAt: 1,
+            },
+          },
+        ],
+      }
+    );
+
+    expect(nextSynced.snapshots[0].assets).toBe(750000);
+    expect(nextSynced.snapshots[0].netWorth).toBe(750000);
+    expect(nextSynced.propertyValues?.manual_house.totalValue).toBe(750000);
+  });
+
+  it('keeps the newest King County valuation when merging conflicting states', () => {
+    const initial = createDemoState() as unknown as RevisionedAppState;
+    const server = {
+      ...initial,
+      propertyValues: { prop_a: makeValuation(200, 500000) },
+    };
+    const client = {
+      ...initial,
+      propertyValues: {
+        prop_a: makeValuation(300, 550000),
+        prop_b: makeValuation(50, 400000, '9999999999'),
+      },
+    };
+
+    const merged = mergeConflictingStates(server, client);
+    expect(merged.propertyValues?.prop_a.totalValue).toBe(550000);
+    expect(merged.propertyValues?.prop_a.fetchedAt).toBe(300);
+    expect(merged.propertyValues?.prop_b.totalValue).toBe(400000);
+  });
+
+  it('parses King County Assessor responses through the shared lookup', async () => {
+    const fetchImpl = (async () =>
+      new Response(
+        JSON.stringify({
+          features: [
+            {
+              attributes: {
+                PIN: '1234567890',
+                ADDR_FULL: '123 MAIN ST',
+                POSTALCTYNAME: 'SEATTLE',
+                ZIP5: '98101',
+                APPRLNDVAL: '300000',
+                APPR_IMPR: '200000',
+                PREUSE_DESC: 'SFR',
+                LOTSQFT: '5000',
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )) as unknown as typeof fetch;
+
+    const results = await lookupKingCountyProperty('1234567890', fetchImpl);
+    expect(results).toHaveLength(1);
+    expect(results[0].totalValue).toBe(500000);
+    expect(results[0].landValue).toBe(300000);
+    expect(results[0].improvementValue).toBe(200000);
+    expect(results[0].pin).toBe('1234567890');
   });
 });

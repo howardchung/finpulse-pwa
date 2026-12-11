@@ -2,14 +2,17 @@ import type {
   Account,
   AccountOverride,
   AppState,
+  Category,
   CategoryRule,
   NetWorthSnapshot,
   SyncedState,
+  TaxConfig,
   Transaction,
   UserState,
 } from '../types';
 import { DEFAULT_CATEGORIES, matchCategory } from './categories';
 import { DEFAULT_TAX_CONFIG } from './tax';
+import { applyPropertyValuation } from './property';
 
 /**
  * Extracts a `txId -> categoryId` map from `state.categoryOverrides` plus any
@@ -67,6 +70,8 @@ export function createDefaultUserState(): UserState {
     manualAccounts: [],
     manualSnapshots: [],
     taxConfig: { ...DEFAULT_TAX_CONFIG },
+    taxConfigs: {},
+    categoryBudgets: {},
   };
 }
 
@@ -102,6 +107,8 @@ export function extractUserState(state: AppState): UserState {
     investmentYtdStartBalance: state.investmentYtdStartBalance,
     investmentYtdContributions: state.investmentYtdContributions,
     taxConfig: { ...DEFAULT_TAX_CONFIG, ...(state.taxConfig || {}) },
+    taxConfigs: state.taxConfigs || {},
+    categoryBudgets: state.categoryBudgets || {},
   };
 }
 
@@ -125,6 +132,7 @@ export function extractSyncedState(state: AppState): SyncedState {
     accounts: syncedAccounts,
     transactions: syncedTransactions,
     snapshots: syncedSnapshots,
+    propertyValues: state.propertyValues || {},
   };
 }
 
@@ -158,10 +166,11 @@ export function composeAppState(
       };
     });
 
-  const manualAccounts: Account[] = (user.manualAccounts || []).map((acc) => ({
-    ...acc,
-    isManual: true,
-  }));
+  const manualAccounts: Account[] = (user.manualAccounts || []).map((acc) => {
+    const valuation = (synced.propertyValues || {})[acc.id];
+    const valued = valuation ? applyPropertyValuation(acc, valuation) : acc;
+    return { ...valued, isManual: true };
+  });
   const accounts = [...syncedAccounts, ...manualAccounts];
 
   // Replay category overrides & rules onto synced transactions
@@ -198,5 +207,39 @@ export function composeAppState(
     investmentYtdStartBalance: user.investmentYtdStartBalance,
     investmentYtdContributions: user.investmentYtdContributions,
     taxConfig: { ...DEFAULT_TAX_CONFIG, ...(user.taxConfig || {}) },
+    taxConfigs: user.taxConfigs || {},
+    categoryBudgets: user.categoryBudgets || {},
+    propertyValues: synced.propertyValues || {},
   };
+}
+
+/**
+ * Resolves the tax config for a given owner, falling back to the shared/global
+ * config for new owners and the "All" view.
+ */
+export function getOwnerTaxConfig(
+  state: Pick<AppState, 'taxConfig' | 'taxConfigs'>,
+  owner: string
+): TaxConfig {
+  if (owner === 'All') return state.taxConfig;
+  return state.taxConfigs?.[owner] ?? state.taxConfig;
+}
+
+/**
+ * Overlays a specific owner's category budgets onto the shared category list.
+ * Categories without an owner-specific entry keep their shared `monthlyBudget`;
+ * a stored `null` means the owner explicitly cleared the budget.
+ */
+export function applyOwnerCategoryBudgets(
+  categories: Category[],
+  categoryBudgets: AppState['categoryBudgets'],
+  owner: string
+): Category[] {
+  if (owner === 'All') return categories;
+  const budgets = categoryBudgets?.[owner];
+  if (!budgets) return categories;
+  return categories.map((cat) => {
+    if (!Object.prototype.hasOwnProperty.call(budgets, cat.id)) return cat;
+    return { ...cat, monthlyBudget: budgets[cat.id] ?? undefined };
+  });
 }

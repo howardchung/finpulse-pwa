@@ -27,7 +27,7 @@ export const CashFlowView: React.FC<CashFlowViewProps> = ({ state }) => {
   );
 
   const summary = useMemo(() => {
-    const active = series.filter((m) => m.income > 0 || m.spend > 0);
+    const active = series.filter((m) => m.income !== 0 || m.spend !== 0);
     const divisor = Math.max(1, active.length);
     const totalIncome = series.reduce((s, m) => s + m.income, 0);
     const totalSpend = series.reduce((s, m) => s + m.spend, 0);

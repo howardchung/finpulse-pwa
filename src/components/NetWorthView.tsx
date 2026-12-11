@@ -296,7 +296,14 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
     if (!Number.isFinite(num)) return;
     const signedBal =
       (acc.type === 'credit' || acc.type === 'loan') && num > 0 ? -num : num;
-    onUpdateManualAccount(acc.id, { balance: signedBal });
+    onUpdateManualAccount(acc.id, {
+      balance: signedBal,
+      // A manual balance edit is newer than the last daily King County pull;
+      // keep it until the next daily valuation refresh.
+      ...(acc.propertyMeta?.source === 'king_county'
+        ? { propertyMeta: { ...acc.propertyMeta, lastAssessedAt: Date.now() } }
+        : {}),
+    });
     setEditingId(null);
   };
 

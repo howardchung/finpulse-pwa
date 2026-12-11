@@ -5,7 +5,7 @@ A self-hosted Progressive Web App (PWA) for tracking personal finances, powered 
 ## Features
 - **SimpleFIN Bridge Sync:** One-time Setup Token claim, on-demand sync, and automatic **daily background refreshes** on the server.
 - **Transactions:** Search, filter, sort by date or amount, inline categorization, multi-select bulk recategorization (with Shift-click range select), and merchant auto-rules.
-- **Net Worth Over Time:** Tracks assets, liabilities, and net worth across connected accounts, manual accounts, and **King County Assessor** real estate valuation lookup by address or PIN.
+- **Net Worth Over Time:** Tracks assets, liabilities, and net worth across connected accounts, manual accounts, and **King County Assessor** real estate valuation lookup by address or PIN — with daily refresh of property values.
 - **Monthly Cash Flow:** Grouped monthly income vs. spending with net cash flow trend and savings rate (excluding internal transfers).
 - **Category & Merchant Breakdown:** Interactive charts and drill-down tables aggregated by category (with monthly budgets) or normalized merchant.
 - **Federal Tax Estimator:** 2025, 2026, and 2027 IRS ordinary brackets, stacked 0%/15%/20% qualified dividend brackets, 3.8% NIIT, and Schedule SE self-employment tax — externalized in `src/data/federal-tax-params.json`.

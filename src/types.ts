@@ -59,6 +59,23 @@ export interface PropertyMeta {
   lastAssessedAt?: number;
 }
 
+/**
+ * Latest King County Assessor valuation for a property, stored in `synced.json`
+ * by the daily refresh job keyed by manual account id.
+ */
+export interface PropertyValuation {
+  pin: string;
+  address: string;
+  city: string;
+  zip: string;
+  landValue: number;
+  improvementValue: number;
+  totalValue: number;
+  propertyUse: string;
+  lotSqFt: number;
+  fetchedAt: number;
+}
+
 export interface Account {
   id: string;
   name: string;
@@ -171,6 +188,7 @@ export interface SyncedState {
   accounts: Account[];
   transactions: Transaction[];
   snapshots: NetWorthSnapshot[];
+  propertyValues?: Record<string, PropertyValuation>; // manual account id -> latest King County valuation
 }
 
 /**
@@ -190,7 +208,9 @@ export interface UserState {
   manualSnapshots: NetWorthSnapshot[];
   investmentYtdStartBalance?: number;
   investmentYtdContributions?: number;
-  taxConfig: TaxConfig;
+  taxConfig: TaxConfig; // shared/global fallback (used by "All" and owners without their own config)
+  taxConfigs?: Record<string, TaxConfig>; // owner -> tax config
+  categoryBudgets?: Record<string, Record<string, number | null>>; // owner -> categoryId -> budget (null = explicitly cleared)
 }
 
 export interface AppState {
@@ -209,5 +229,8 @@ export interface AppState {
   snapshots: NetWorthSnapshot[];
   investmentYtdStartBalance?: number;
   investmentYtdContributions?: number;
-  taxConfig: TaxConfig;
+  taxConfig: TaxConfig; // shared/global fallback (used by "All" and owners without their own config)
+  taxConfigs?: Record<string, TaxConfig>; // owner -> tax config
+  categoryBudgets?: Record<string, Record<string, number | null>>; // owner -> categoryId -> budget (null = explicitly cleared)
+  propertyValues?: Record<string, PropertyValuation>; // manual account id -> latest King County valuation
 }

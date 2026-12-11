@@ -24,6 +24,7 @@ import {
   computeCurrentNetWorth,
   computeMonthlyCashFlow,
   filterTransactionsByTimeframe,
+  summarizeCashFlow,
 } from '../lib/analytics';
 import { formatCurrency, formatPercent, formatSignedCurrency } from '../lib/format';
 
@@ -68,31 +69,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   };
 
   const ytdSummary = useMemo(() => {
-    const catMapLocal = new Map(state.categories.map((c) => [c.id, c]));
     const ytdTxs = filterTransactionsByTimeframe(state.transactions, 'ytd');
-    let income = 0;
-    let spend = 0;
-    for (const tx of ytdTxs) {
-      const cat = catMapLocal.get(tx.categoryId);
-      if (cat?.kind === 'transfer') continue;
-      if (tx.amount >= 0) {
-        if (cat?.kind === 'expense') {
-          spend = Math.max(0, spend - tx.amount);
-        } else {
-          income += tx.amount;
-        }
-      } else {
-        spend += Math.abs(tx.amount);
-      }
-    }
-    const net = income - spend;
-    const savingsRate = income > 0 ? (net / income) * 100 : 0;
     return {
       year: new Date().getFullYear(),
-      income,
-      spend,
-      net,
-      savingsRate,
+      ...summarizeCashFlow(ytdTxs, state.categories),
     };
   }, [state.transactions, state.categories]);
 
