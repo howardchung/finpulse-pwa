@@ -303,14 +303,103 @@ describe('Analytics & Net Worth', () => {
     });
   });
 
-  it('computes current net worth and builds historical series', () => {
+  it('computes current net worth and builds historical series from snapshots only', () => {
     const nw = computeCurrentNetWorth(demo.accounts);
     expect(nw.assets).toBeGreaterThan(100000);
     expect(nw.liabilities).toBeGreaterThan(10000);
     expect(nw.netWorth).toBeCloseTo(nw.assets - nw.liabilities, 2);
 
-    const series = buildNetWorthSeries(demo.accounts, demo.transactions, demo.snapshots, 12, new Date(2026, 11, 5));
-    expect(series.length).toBeGreaterThanOrEqual(12);
+    const series = buildNetWorthSeries(demo.snapshots, 12, new Date(2026, 11, 5));
+    expect(series).toHaveLength(12);
+    expect(series.map((s) => s.date)).toEqual(demo.snapshots.map((s) => s.date));
+    expect(series.every((s) => s.source === 'sync')).toBe(true);
+  });
+
+  it('net worth series is deduplicated, sorted, and limited to the requested months', () => {
+    const snap = (
+      date: string,
+      netWorth: number,
+      source: 'sync' | 'manual' = 'sync',
+      owner?: string
+    ) => ({
+      date,
+      assets: netWorth,
+      liabilities: 0,
+      netWorth,
+      source,
+      ...(owner ? { owner } : {}),
+    });
+
+    const series = buildNetWorthSeries(
+      [
+        snap('2026-11-15', 110),
+        snap('2026-10-01', 100),
+        snap('2026-11-15', 115, 'manual'), // duplicate date: last entry wins
+        snap('2026-08-31', 90), // outside the 3-month window ending Dec 2026
+        snap('2026-09-01', 95),
+        snap('2026-12-05', 120),
+      ],
+      3,
+      new Date(2026, 11, 5)
+    );
+    expect(series.map((s) => s.date)).toEqual(['2026-10-01', '2026-11-15', '2026-12-05']);
+    expect(series[1].netWorth).toBe(115);
+    expect(series[1].source).toBe('manual');
+
+    // No snapshots recorded -> no reconstructed points are invented.
+    expect(buildNetWorthSeries([], 12, new Date(2026, 11, 5))).toEqual([]);
+  });
+
+  it('net worth series aggregates per-owner snapshots for All and isolates each owner', () => {
+    const snap = (
+      date: string,
+      assets: number,
+      liabilities: number,
+      investments: number | undefined,
+      owner?: string,
+      source: 'sync' | 'manual' = 'sync'
+    ) => ({
+      date,
+      assets,
+      liabilities,
+      netWorth: assets - liabilities,
+      ...(investments !== undefined ? { investments } : {}),
+      source,
+      ...(owner ? { owner } : {}),
+    });
+
+    const snapshots = [
+      snap('2025-12-15', 999, 0, undefined), // legacy household snapshot
+      snap('2026-01-15', 100, 10, 50, 'Howard'),
+      snap('2026-01-15', 30, 5, 10, 'Casey'),
+      snap('2026-02-15', 120, 10, 60, 'Howard'),
+      snap('2026-02-15', 500, 0, undefined, undefined, 'manual'), // manual household wins the date
+    ];
+    const ref = new Date(2026, 11, 5);
+
+    const all = buildNetWorthSeries(snapshots, 0, ref, 'All');
+    expect(all.map((s) => [s.date, s.assets, s.liabilities, s.netWorth])).toEqual([
+      ['2025-12-15', 999, 0, 999],
+      ['2026-01-15', 130, 15, 115],
+      ['2026-02-15', 500, 0, 500],
+    ]);
+    expect(all[1].investments).toBe(60);
+    expect(all[1].owner).toBeUndefined();
+
+    const howard = buildNetWorthSeries(snapshots, 0, ref, 'Howard');
+    expect(howard.map((s) => [s.date, s.netWorth])).toEqual([
+      ['2026-01-15', 90],
+      ['2026-02-15', 110],
+    ]);
+
+    const casey = buildNetWorthSeries(snapshots, 0, ref, 'Casey');
+    expect(casey.map((s) => [s.date, s.netWorth])).toEqual([['2026-01-15', 25]]);
+
+    // All Time (monthsCount 0) keeps everything; a positive window still filters.
+    expect(buildNetWorthSeries(snapshots, 2, new Date(2026, 1, 20), 'All').map((s) => s.date)).toEqual([
+      '2026-01-15',
+      '2026-02-15',
+    ]);
   });
 
   it('computes Modified Dietz contribution-adjusted YTD investment return', () => {
@@ -684,6 +773,7 @@ describe('GitHub Actions refresh & conflict merge', () => {
     expect(result.nextState?.transactions[0].categoryId).toBe('groceries');
     const lastSnap = result.nextState?.snapshots[result.nextState.snapshots.length - 1];
     expect(lastSnap?.netWorth).toBe(855200);
+    expect(lastSnap?.owner).toBe('Howard');
   });
 
   it('smart-merges stale client edits with newer GitHub Actions syncs', () => {
@@ -946,8 +1036,62 @@ describe('Two-file split (synced.json + user.json)', () => {
     // Today's net worth snapshot includes the manual house ($10k + $500k = $510k)
     expect(nextSynced.snapshots[0].assets).toBe(510000);
     expect(nextSynced.snapshots[0].netWorth).toBe(510000);
+    expect(nextSynced.snapshots[0].owner).toBe('Howard');
     // Raw transaction has no manualCategory flag
     expect(nextSynced.transactions[0].manualCategory).toBeUndefined();
+  });
+
+  it('mergeSimpleFinIntoSyncedState records one snapshot per owner using account owner overrides', () => {
+    const syncedAt = new Date('2026-06-15T12:00:00Z').getTime();
+    const nextSynced = mergeSimpleFinIntoSyncedState(
+      {
+        version: 1,
+        demoMode: false,
+        lastSyncedAt: null,
+        syncErrors: [],
+        accounts: [],
+        transactions: [],
+        snapshots: [],
+      },
+      {
+        accounts: [
+          {
+            id: 'acc_chk',
+            name: 'Checking',
+            currency: 'USD',
+            balance: '10000.00',
+            org: { name: 'Bank' },
+            transactions: [],
+          },
+        ],
+      },
+      syncedAt,
+      {
+        version: 1,
+        accountOverrides: { acc_chk: { owner: 'Casey' } },
+        manualAccounts: [
+          {
+            id: 'manual_house',
+            name: 'Home',
+            institution: 'Manual',
+            currency: 'USD',
+            balance: 500000,
+            balanceDate: Math.floor(syncedAt / 1000),
+            type: 'real_estate',
+            isManual: true,
+          },
+        ],
+      }
+    );
+
+    expect(nextSynced.snapshots).toHaveLength(2);
+    expect(nextSynced.snapshots.find((s) => s.owner === 'Casey')?.netWorth).toBe(10000);
+    expect(nextSynced.snapshots.find((s) => s.owner === 'Howard')?.netWorth).toBe(500000);
+
+    // The All series sums the per-owner snapshots back to the household total.
+    const household = buildNetWorthSeries(nextSynced.snapshots, 0, new Date(syncedAt), 'All');
+    expect(household).toHaveLength(1);
+    expect(household[0].netWorth).toBe(510000);
   });
 
   it('overlays daily King County valuations on add-time property defaults', () => {
@@ -1079,6 +1223,7 @@ describe('Two-file split (synced.json + user.json)', () => {
 
     expect(nextSynced.snapshots[0].assets).toBe(750000);
     expect(nextSynced.snapshots[0].netWorth).toBe(750000);
+    expect(nextSynced.snapshots[0].owner).toBe('Howard');
     expect(nextSynced.propertyValues?.manual_house.totalValue).toBe(750000);
   });
 

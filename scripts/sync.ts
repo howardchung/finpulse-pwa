@@ -201,7 +201,8 @@ export interface PersistedSnapshot {
   liabilities: number;
   netWorth: number;
   investments?: number;
-  source: 'sync' | 'manual' | 'reconstructed';
+  source: 'sync' | 'manual';
+  owner?: string;
 }
 
 export interface PersistedAccountOverride {
@@ -446,36 +447,46 @@ export function mergeSimpleFinPayloadOnServer(
 
   const allTransactions = Array.from(txMap.values()).sort((a, b) => b.timestamp - a.timestamp);
 
-  // Record today's Net Worth snapshot
-  let assets = 0;
-  let liabilities = 0;
-  for (const acc of allAccounts) {
-    const isLiab = acc.type === 'credit' || acc.type === 'loan' || acc.balance < 0;
-    if (isLiab) liabilities += Math.abs(acc.balance);
-    else assets += acc.balance;
-  }
-  assets = Math.round(assets * 100) / 100;
-  liabilities = Math.round(liabilities * 100) / 100;
-  const netWorth = Math.round((assets - liabilities) * 100) / 100;
-
+  // Record today's Net Worth snapshot per account owner
   const today = new Date(syncedAt);
   const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
 
-  const investmentsTotal =
-    Math.round(
-      allAccounts.filter((a) => a.type === 'investment').reduce((s, a) => s + a.balance, 0) * 100
-    ) / 100;
-
-  const snapshots = prev.demoMode ? [] : prev.snapshots.filter((s) => s.date !== todayStr);
-  snapshots.push({
-    date: todayStr,
-    assets,
-    liabilities,
-    netWorth,
-    investments: investmentsTotal,
-    source: 'sync',
+  const owners = [...new Set(allAccounts.map((a) => a.owner || 'Howard'))];
+  const todaysSnapshots: PersistedSnapshot[] = owners.map((owner) => {
+    let assets = 0;
+    let liabilities = 0;
+    let investments = 0;
+    for (const acc of allAccounts.filter((a) => (a.owner || 'Howard') === owner)) {
+      const isLiab = acc.type === 'credit' || acc.type === 'loan' || acc.balance < 0;
+      if (isLiab) liabilities += Math.abs(acc.balance);
+      else assets += acc.balance;
+      if (acc.type === 'investment') investments += acc.balance;
+    }
+    assets = Math.round(assets * 100) / 100;
+    liabilities = Math.round(liabilities * 100) / 100;
+    return {
+      date: todayStr,
+      assets,
+      liabilities,
+      netWorth: Math.round((assets - liabilities) * 100) / 100,
+      investments: Math.round(investments * 100) / 100,
+      source: 'sync' as const,
+      owner,
+    };
   });
-  snapshots.sort((a, b) => a.date.localeCompare(b.date));
+
+  const snapshots = prev.demoMode
+    ? []
+    : [
+        ...prev.snapshots.filter(
+          (s) =>
+            !(s.date === todayStr && (s.owner === undefined || owners.includes(s.owner)))
+        ),
+        ...todaysSnapshots,
+      ];
+  snapshots.sort(
+    (a, b) => a.date.localeCompare(b.date) || (a.owner ?? '').localeCompare(b.owner ?? '')
+  );
 
   const syncErrors: string[] = [
     ...(payload.errors || []),
@@ -579,6 +590,7 @@ export function mergeSimpleFinIntoSyncedState(
     ...syncedAccounts.map((a) => ({
       ...a,
       type: accountOverrides[a.id]?.type || a.type,
+      owner: accountOverrides[a.id]?.owner || a.owner || 'Howard',
     })),
     ...(userHint?.manualAccounts || []).map((acc) => {
       const valuation = propertyValues[acc.id];
@@ -586,39 +598,47 @@ export function mergeSimpleFinIntoSyncedState(
     }),
   ];
 
-  let assets = 0;
-  let liabilities = 0;
-  for (const acc of accountsForSnapshot) {
-    const isLiab = acc.type === 'credit' || acc.type === 'loan' || acc.balance < 0;
-    if (isLiab) liabilities += Math.abs(acc.balance);
-    else assets += acc.balance;
-  }
-  assets = Math.round(assets * 100) / 100;
-  liabilities = Math.round(liabilities * 100) / 100;
-  const netWorth = Math.round((assets - liabilities) * 100) / 100;
-
   const today = new Date(syncedAt);
   const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
 
-  const investmentsTotal =
-    Math.round(
-      accountsForSnapshot
-        .filter((a) => a.type === 'investment')
-        .reduce((s, a) => s + a.balance, 0) * 100
-    ) / 100;
+  // Record today's Net Worth snapshot per account owner
+  const owners = [...new Set(accountsForSnapshot.map((a) => a.owner || 'Howard'))];
+  const todaysSnapshots: PersistedSnapshot[] = owners.map((owner) => {
+    let assets = 0;
+    let liabilities = 0;
+    let investments = 0;
+    for (const acc of accountsForSnapshot.filter((a) => (a.owner || 'Howard') === owner)) {
+      const isLiab = acc.type === 'credit' || acc.type === 'loan' || acc.balance < 0;
+      if (isLiab) liabilities += Math.abs(acc.balance);
+      else assets += acc.balance;
+      if (acc.type === 'investment') investments += acc.balance;
+    }
+    assets = Math.round(assets * 100) / 100;
+    liabilities = Math.round(liabilities * 100) / 100;
+    return {
+      date: todayStr,
+      assets,
+      liabilities,
+      netWorth: Math.round((assets - liabilities) * 100) / 100,
+      investments: Math.round(investments * 100) / 100,
+      source: 'sync' as const,
+      owner,
+    };
+  });
 
   const snapshots = prev.demoMode
     ? []
-    : (prev.snapshots || []).filter((s) => s.source !== 'manual' && s.date !== todayStr);
-  snapshots.push({
-    date: todayStr,
-    assets,
-    liabilities,
-    netWorth,
-    investments: investmentsTotal,
-    source: 'sync',
-  });
-  snapshots.sort((a, b) => a.date.localeCompare(b.date));
+    : [
+        ...(prev.snapshots || []).filter(
+          (s) =>
+            s.source !== 'manual' &&
+            !(s.date === todayStr && (s.owner === undefined || owners.includes(s.owner)))
+        ),
+        ...todaysSnapshots,
+      ];
+  snapshots.sort(
+    (a, b) => a.date.localeCompare(b.date) || (a.owner ?? '').localeCompare(b.owner ?? '')
+  );
 
   const syncErrors: string[] = [
     ...(payload.errors || []),

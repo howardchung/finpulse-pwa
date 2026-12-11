@@ -142,7 +142,11 @@ export interface NetWorthSnapshot {
   liabilities: number;
   netWorth: number;
   investments?: number;
-  source: 'sync' | 'manual' | 'reconstructed';
+  source: 'sync' | 'manual';
+  // Account owner the snapshot was recorded for. New sync/manual snapshots
+  // are per-owner; undefined means a legacy household snapshot (or a manual
+  // snapshot logged from the All view), which only the All series uses.
+  owner?: string;
 }
 
 export type FilingStatus = 'single' | 'mfj' | 'mfs' | 'hoh';

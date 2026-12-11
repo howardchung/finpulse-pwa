@@ -191,7 +191,7 @@ export function exportAccountsAsCsv(state: AppState): void {
 }
 
 export function exportNetWorthAsCsv(state: AppState): void {
-  const series = buildNetWorthSeries(state.accounts, state.transactions, state.snapshots, 12);
+  const series = buildNetWorthSeries(state.snapshots, 12);
   const headers = ['Date', 'Assets', 'Liabilities', 'Net Worth', 'Source'];
   const rows = series.map((s) => [
     s.date,

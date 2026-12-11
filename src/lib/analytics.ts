@@ -353,84 +353,88 @@ export function computeCurrentNetWorth(accounts: Account[]): {
 }
 
 /**
- * Builds a complete Net Worth Over Time series by combining:
- * 1. Back-calculated monthly points from current account balances & transaction history
- * 2. Recorded SimpleFIN sync snapshots & user-added manual historical snapshots
+ * Builds the Net Worth Over Time series from recorded snapshots only:
+ * daily per-owner SimpleFIN sync snapshots and user-added manual snapshots.
+ * No points are reconstructed from account balances or transaction history,
+ * so periods without a sync/manual snapshot simply have no points.
+ *
+ * Snapshots are deduplicated by (date, owner) — the last entry for a key
+ * wins. For `owner === 'All'` (the default), per-owner snapshots on the
+ * same date are summed into one household point; legacy household
+ * snapshots (no owner) are used for dates with no per-owner snapshots, and
+ * a manual household snapshot overrides per-owner values for its date.
+ * For a specific owner, only that owner's snapshots are returned (legacy
+ * household snapshots are excluded, as their totals span all owners).
+ *
+ * When `monthsCount` is positive, the series is limited to the last
+ * `monthsCount` calendar months including the reference month; a
+ * non-positive `monthsCount` returns all recorded snapshots.
  */
 export function buildNetWorthSeries(
-  accounts: Account[],
-  transactions: Transaction[],
   snapshots: NetWorthSnapshot[],
   monthsCount: number = 12,
-  referenceDate: Date = new Date()
+  referenceDate: Date = new Date(),
+  owner: string = 'All'
 ): NetWorthSnapshot[] {
-  const byDate = new Map<string, NetWorthSnapshot>();
-
-  // Back-calculate end-of-month balances from current account balances
-  const runningBalances = new Map<string, number>();
-  for (const acc of accounts) {
-    const signed =
-      (acc.type === 'credit' || acc.type === 'loan') && acc.balance > 0
-        ? -acc.balance
-        : acc.balance;
-    runningBalances.set(acc.id, signed);
+  const byKey = new Map<string, NetWorthSnapshot>();
+  for (const snap of snapshots ?? []) {
+    byKey.set(`${snap.date}|${snap.owner ?? ''}`, snap);
   }
 
-  // Group transactions by YYYY-MM descending
-  const txByMonth = new Map<string, Transaction[]>();
-  for (const tx of transactions) {
-    const ym = tx.date.slice(0, 7);
-    const list = txByMonth.get(ym) || [];
-    list.push(tx);
-    txByMonth.set(ym, list);
+  const byDate = new Map<string, NetWorthSnapshot[]>();
+  for (const snap of byKey.values()) {
+    const list = byDate.get(snap.date) || [];
+    list.push(snap);
+    byDate.set(snap.date, list);
   }
 
-  const monthKeys: string[] = [];
-  for (let i = 0; i < monthsCount; i++) {
-    const d = new Date(referenceDate.getFullYear(), referenceDate.getMonth() - i, 1);
-    const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-    monthKeys.push(ym);
-  }
+  const series: NetWorthSnapshot[] = [];
+  for (const date of [...byDate.keys()].sort()) {
+    const entries = byDate.get(date) || [];
+    const household = entries.find((s) => !s.owner);
+    const perOwner = entries.filter((s) => s.owner);
 
-  for (let i = 0; i < monthKeys.length; i++) {
-    const ym = monthKeys[i];
-    const [y, m] = ym.split('-').map(Number);
-    const lastDay = new Date(y, m, 0).getDate();
-    const dateStr =
-      i === 0
-        ? `${referenceDate.getFullYear()}-${String(referenceDate.getMonth() + 1).padStart(2, '0')}-${String(referenceDate.getDate()).padStart(2, '0')}`
-        : `${ym}-${String(lastDay).padStart(2, '0')}`;
-
-    let assets = 0;
-    let liabilities = 0;
-    for (const [, bal] of runningBalances.entries()) {
-      if (bal >= 0) assets += bal;
-      else liabilities += Math.abs(bal);
-    }
-
-    byDate.set(dateStr, {
-      date: dateStr,
-      assets: Math.round(assets * 100) / 100,
-      liabilities: Math.round(liabilities * 100) / 100,
-      netWorth: Math.round((assets - liabilities) * 100) / 100,
-      source: 'reconstructed',
-    });
-
-    // Undo this month's transactions to step backward to the prior month
-    const monthTxs = txByMonth.get(ym) || [];
-    for (const tx of monthTxs) {
-      if (runningBalances.has(tx.accountId)) {
-        runningBalances.set(tx.accountId, (runningBalances.get(tx.accountId) || 0) - tx.amount);
+    if (owner === 'All') {
+      if (household?.source === 'manual') {
+        series.push(household);
+      } else if (perOwner.length > 0) {
+        const assets = Math.round(perOwner.reduce((sum, s) => sum + s.assets, 0) * 100) / 100;
+        const liabilities =
+          Math.round(perOwner.reduce((sum, s) => sum + s.liabilities, 0) * 100) / 100;
+        const withInvestments = perOwner.filter((s) => typeof s.investments === 'number');
+        series.push({
+          date,
+          assets,
+          liabilities,
+          netWorth: Math.round((assets - liabilities) * 100) / 100,
+          ...(withInvestments.length > 0
+            ? {
+                investments:
+                  Math.round(
+                    withInvestments.reduce((sum, s) => sum + (s.investments as number), 0) * 100
+                  ) / 100,
+              }
+            : {}),
+          source: perOwner.some((s) => s.source === 'manual') ? 'manual' : 'sync',
+        });
+      } else if (household) {
+        series.push(household);
       }
+    } else {
+      const own = perOwner.find((s) => s.owner === owner);
+      if (own) series.push(own);
     }
   }
 
-  // Overlay recorded sync & manual snapshots (higher authority)
-  for (const snap of snapshots) {
-    byDate.set(snap.date, snap);
-  }
+  if (!Number.isFinite(monthsCount) || monthsCount <= 0) return series;
 
-  return Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
+  const cutoff = new Date(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth() - (monthsCount - 1),
+    1
+  );
+  const cutoffStr = `${cutoff.getFullYear()}-${String(cutoff.getMonth() + 1).padStart(2, '0')}-01`;
+  return series.filter((s) => s.date >= cutoffStr);
 }
 
 export interface Sp500Point {

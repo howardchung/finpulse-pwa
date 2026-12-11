@@ -70,7 +70,8 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
   onAddManualSnapshot,
   onUpdateInvestmentYtdBaseline,
 }) => {
-  const [rangeMonths, setRangeMonths] = useState<3 | 6 | 12>(12);
+  // Months of snapshots to show; 0 = All Time
+  const [rangeMonths, setRangeMonths] = useState<number>(12);
   const [showAddAccount, setShowAddAccount] = useState(false);
   const [showKingCounty, setShowKingCounty] = useState(false);
   const [showAddSnapshot, setShowAddSnapshot] = useState(false);
@@ -147,12 +148,19 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
 
   const nw = useMemo(() => computeCurrentNetWorth(state.accounts), [state.accounts]);
 
+  // Aggregated snapshot series for the selected owner scope (per-owner
+  // snapshots summed for All), used for the investment YTD points
+  const scopedSnapshots = useMemo(
+    () => buildNetWorthSeries(state.snapshots, 0, new Date(), selectedOwner),
+    [state.snapshots, selectedOwner]
+  );
+
   const invYtd = useMemo(
     () =>
       computeInvestmentYtdPerformance(
         state.accounts,
         state.transactions,
-        state.snapshots,
+        scopedSnapshots,
         sp500?.series || [],
         state.investmentYtdStartBalance,
         state.investmentYtdContributions
@@ -160,7 +168,7 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
     [
       state.accounts,
       state.transactions,
-      state.snapshots,
+      scopedSnapshots,
       sp500,
       state.investmentYtdStartBalance,
       state.investmentYtdContributions,
@@ -171,8 +179,8 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
     sp500 !== null ? Math.round((invYtd.ytdReturnPct - sp500.ytdReturnPct) * 100) / 100 : null;
 
   const series = useMemo(
-    () => buildNetWorthSeries(state.accounts, state.transactions, state.snapshots, rangeMonths),
-    [state.accounts, state.transactions, state.snapshots, rangeMonths]
+    () => buildNetWorthSeries(state.snapshots, rangeMonths, new Date(), selectedOwner),
+    [state.snapshots, rangeMonths, selectedOwner]
   );
 
   const change = useMemo(() => {
@@ -318,6 +326,7 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
       liabilities: Math.abs(l),
       netWorth: a - Math.abs(l),
       source: 'manual',
+      ...(selectedOwner === 'All' ? {} : { owner: selectedOwner }),
     });
     setSnapAssets('');
     setSnapLiabilities('');
@@ -335,7 +344,7 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
               {formatSignedCurrency(change.diff)} ({change.pct >= 0 ? '+' : ''}
               {formatPercent(change.pct)})
             </span>{' '}
-            over {rangeMonths}M
+            {rangeMonths === 0 ? 'over all time' : `over ${rangeMonths}M`}
           </div>
         </div>
         <div className="kpi-card">
@@ -354,19 +363,24 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
         <div className="card-header">
           <div>
             <h3 className="card-title">Net Worth Over Time</h3>
-            <p className="card-subtitle">
-              Tracks assets across synced snapshots & transaction history
-            </p>
+            <p className="card-subtitle">Tracks assets across synced snapshots</p>
           </div>
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
             <div className="segmented">
-              {([3, 6, 12] as const).map((m) => (
+              {(
+                [
+                  { months: 3, label: '3M' },
+                  { months: 6, label: '6M' },
+                  { months: 12, label: '12M' },
+                  { months: 0, label: 'All Time' },
+                ] as const
+              ).map((opt) => (
                 <button
-                  key={m}
-                  className={rangeMonths === m ? 'active' : ''}
-                  onClick={() => setRangeMonths(m)}
+                  key={opt.label}
+                  className={rangeMonths === opt.months ? 'active' : ''}
+                  onClick={() => setRangeMonths(opt.months)}
                 >
-                  {m}M
+                  {opt.label}
                 </button>
               ))}
             </div>
@@ -427,6 +441,13 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
               Save Snapshot
             </button>
           </form>
+        )}
+
+        {series.length === 0 && (
+          <div className="banner banner-info" style={{ marginBottom: 16 }}>
+            No net worth snapshots recorded yet. Snapshots are saved on each daily sync — or use
+            Log Snapshot to add one manually.
+          </div>
         )}
 
         <div style={{ width: '100%', height: 320 }}>

@@ -456,13 +456,17 @@ export const App: React.FC = () => {
     const accounts = state.accounts.filter((a) => (a.owner || 'Howard') === selectedOwner);
     const accIds = new Set(accounts.map((a) => a.id));
     const transactions = state.transactions.filter((t) => accIds.has(t.accountId));
-    // Only use combined household snapshots when viewing All; per-person views reconstruct from their accounts
-    const allMatchOwner = accounts.length === state.accounts.length;
+    // Snapshots are recorded per owner: per-person views get only their own
+    // owner's snapshots; All keeps everything (the series aggregates/sums
+    // per-owner snapshots by date, with legacy household ones as fallback)
     return {
       ...state,
       accounts,
       transactions,
-      snapshots: allMatchOwner ? state.snapshots : [],
+      snapshots:
+        selectedOwner === 'All'
+          ? state.snapshots
+          : state.snapshots.filter((s) => s.owner === selectedOwner),
       categories: applyOwnerCategoryBudgets(state.categories, state.categoryBudgets, selectedOwner),
       taxConfig: getOwnerTaxConfig(state, selectedOwner),
     };
@@ -505,8 +509,13 @@ export const App: React.FC = () => {
 
   const handleAddManualSnapshot = (snapshot: NetWorthSnapshot) => {
     setState((prev) => {
-      const next = [...prev.snapshots.filter((s) => s.date !== snapshot.date), snapshot].sort(
-        (a, b) => a.date.localeCompare(b.date)
+      const next = [
+        ...prev.snapshots.filter(
+          (s) => !(s.date === snapshot.date && (s.owner ?? '') === (snapshot.owner ?? ''))
+        ),
+        snapshot,
+      ].sort(
+        (a, b) => a.date.localeCompare(b.date) || (a.owner ?? '').localeCompare(b.owner ?? '')
       );
       return { ...prev, snapshots: next };
     });
@@ -755,6 +764,7 @@ export const App: React.FC = () => {
           {tab === 'dashboard' && (
             <DashboardView
               state={scopedState}
+              selectedOwner={selectedOwner}
               onNavigate={(k) => setTab(k as TabKey)}
               onOpenSync={() => setShowSyncModal(true)}
             />

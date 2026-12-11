@@ -30,30 +30,42 @@ import { formatCurrency, formatPercent, formatSignedCurrency } from '../lib/form
 
 interface DashboardViewProps {
   state: AppState;
+  selectedOwner: string;
   onNavigate: (tab: string) => void;
   onOpenSync: () => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   state,
+  selectedOwner,
   onNavigate,
   onOpenSync,
 }) => {
   const nw = useMemo(() => computeCurrentNetWorth(state.accounts), [state.accounts]);
 
   const nwSeries = useMemo(
-    () => buildNetWorthSeries(state.accounts, state.transactions, state.snapshots, 12),
-    [state.accounts, state.transactions, state.snapshots]
+    () => buildNetWorthSeries(state.snapshots, 12, new Date(), selectedOwner),
+    [state.snapshots, selectedOwner]
   );
 
+  // Snapshots are recorded daily, so compare the current net worth against
+  // the latest snapshot at least ~1 month before the most recent snapshot
+  // (not simply the previous day's snapshot).
   const nwMoM = useMemo(() => {
     if (nwSeries.length < 2) return { diff: 0, pct: 0 };
-    const curr = nwSeries[nwSeries.length - 1].netWorth;
-    const prev = nwSeries[nwSeries.length - 2].netWorth;
+    const curr = nw.netWorth;
+    const last = nwSeries[nwSeries.length - 1];
+    const [y, m, d] = last.date.split('-').map(Number);
+    const target = new Date(y, m - 1, d);
+    target.setMonth(target.getMonth() - 1);
+    const targetStr = `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}-${String(target.getDate()).padStart(2, '0')}`;
+    const prevSnap =
+      [...nwSeries].reverse().find((s) => s.date <= targetStr) ?? nwSeries[0];
+    const prev = prevSnap.netWorth;
     const diff = curr - prev;
     const pct = prev !== 0 ? (diff / Math.abs(prev)) * 100 : 0;
     return { diff, pct };
-  }, [nwSeries]);
+  }, [nwSeries, nw.netWorth]);
 
   const cashFlow6m = useMemo(
     () => computeMonthlyCashFlow(state.transactions, state.categories, 6),

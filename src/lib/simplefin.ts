@@ -123,25 +123,43 @@ export function mergeSimpleFinPayload(
 
   const allTransactions = Array.from(txMap.values()).sort((a, b) => b.timestamp - a.timestamp);
 
-  // Record today's net worth snapshot
-  const nw = computeCurrentNetWorth(allAccounts);
+  // Record today's net worth snapshot per account owner
   const today = new Date();
   const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
 
-  const investmentsTotal = Math.round(
-    allAccounts.filter((a) => a.type === 'investment').reduce((s, a) => s + a.balance, 0) * 100
-  ) / 100;
-
-  const snapshots = prev.demoMode ? [] : [...prev.snapshots.filter((s) => s.date !== todayStr)];
-  snapshots.push({
-    date: todayStr,
-    assets: nw.assets,
-    liabilities: nw.liabilities,
-    netWorth: nw.netWorth,
-    investments: investmentsTotal,
-    source: 'sync',
+  const owners = [...new Set(allAccounts.map((a) => a.owner || 'Howard'))];
+  const todaysSnapshots = owners.map((owner) => {
+    const owned = allAccounts.filter((a) => (a.owner || 'Howard') === owner);
+    const nw = computeCurrentNetWorth(owned);
+    return {
+      date: todayStr,
+      assets: nw.assets,
+      liabilities: nw.liabilities,
+      netWorth: nw.netWorth,
+      investments:
+        Math.round(
+          owned.filter((a) => a.type === 'investment').reduce((s, a) => s + a.balance, 0) * 100
+        ) / 100,
+      source: 'sync' as const,
+      owner,
+    };
   });
-  snapshots.sort((a, b) => a.date.localeCompare(b.date));
+
+  const snapshots = prev.demoMode
+    ? []
+    : [
+        ...prev.snapshots.filter(
+          (s) =>
+            !(
+              s.date === todayStr &&
+              (s.owner === undefined || owners.includes(s.owner))
+            )
+        ),
+        ...todaysSnapshots,
+      ];
+  snapshots.sort(
+    (a, b) => a.date.localeCompare(b.date) || (a.owner ?? '').localeCompare(b.owner ?? '')
+  );
 
   const syncErrors: string[] = [
     ...(payload.errors || []),

@@ -213,6 +213,7 @@ export function createDemoState(referenceDate: Date = new Date()): AppState {
       liabilities,
       netWorth: Math.round((assets - liabilities) * 100) / 100,
       source: 'sync',
+      owner: 'Howard',
     });
   }
 
@@ -223,6 +224,7 @@ export function createDemoState(referenceDate: Date = new Date()): AppState {
     liabilities: 13995.8,
     netWorth: 133555.25,
     source: 'sync',
+    owner: 'Howard',
   };
 
   return {

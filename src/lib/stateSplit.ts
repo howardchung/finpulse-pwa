@@ -180,15 +180,18 @@ export function composeAppState(
     categoryOverrides
   ).sort((a, b) => b.timestamp - a.timestamp);
 
-  // Merge synced + manual net worth snapshots (manual wins on same date)
+  // Merge synced + manual net worth snapshots (manual wins on same
+  // date+owner; snapshots are recorded per owner, household ones have none)
   const snapMap = new Map<string, NetWorthSnapshot>();
   for (const s of synced.snapshots || []) {
-    snapMap.set(s.date, s);
+    snapMap.set(`${s.date}|${s.owner ?? ''}`, s);
   }
   for (const s of user.manualSnapshots || []) {
-    snapMap.set(s.date, s);
+    snapMap.set(`${s.date}|${s.owner ?? ''}`, s);
   }
-  const snapshots = Array.from(snapMap.values()).sort((a, b) => a.date.localeCompare(b.date));
+  const snapshots = Array.from(snapMap.values()).sort(
+    (a, b) => a.date.localeCompare(b.date) || (a.owner ?? '').localeCompare(b.owner ?? '')
+  );
 
   return {
     version: Math.max(synced.version || 1, user.version || 1),

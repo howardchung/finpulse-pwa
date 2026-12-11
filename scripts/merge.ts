@@ -97,13 +97,15 @@ export function mergeConflictingStates(
   }
   const transactions = Array.from(txMap.values()).sort((a, b) => b.timestamp - a.timestamp);
 
-  // 5. Merge Net Worth Snapshots (union by date; newer sync wins on same date)
+  // 5. Merge Net Worth Snapshots (union by date+owner; newer sync wins on same date+owner)
   const snapMap = new Map<string, PersistedSnapshot>();
   const firstSnaps = serverIsNewerSync ? clientState.snapshots : serverState.snapshots;
   const secondSnaps = serverIsNewerSync ? serverState.snapshots : clientState.snapshots;
-  for (const s of firstSnaps || []) snapMap.set(s.date, s);
-  for (const s of secondSnaps || []) snapMap.set(s.date, s);
-  const snapshots = Array.from(snapMap.values()).sort((a, b) => a.date.localeCompare(b.date));
+  for (const s of firstSnaps || []) snapMap.set(`${s.date}|${s.owner ?? ''}`, s);
+  for (const s of secondSnaps || []) snapMap.set(`${s.date}|${s.owner ?? ''}`, s);
+  const snapshots = Array.from(snapMap.values()).sort(
+    (a, b) => a.date.localeCompare(b.date) || (a.owner ?? '').localeCompare(b.owner ?? '')
+  );
 
   // Per-owner config maps merge at the owner level so edits made on different
   // devices/owners are not dropped when one side has no entry for the other.
