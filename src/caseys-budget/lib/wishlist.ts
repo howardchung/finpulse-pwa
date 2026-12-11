@@ -7,23 +7,24 @@ export const WISHLIST_REPO_URL =
 
 const WISHLIST_CACHE_KEY = 'caseys-budget-wishlist-cache-v1';
 
-// Flat sequential reward model: every eligible wishlist item is an
-// individual reward, listed in ascending price order. Rewards unlock one
-// after another in that order. Each reward contributes its own cushion —
-// growing exponentially with its price (see surplusForPrice) — on top of
-// the cushions of all cheaper rewards before it, so the cushion needed to
-// unlock one reward does not count toward the next: two $100 rewards, for
-// example, unlock at +$400 and +$800 above the base target.
+// Flat reward model grouped by price value: every eligible wishlist item is
+// an individual reward, listed in ascending price order. Rewards sharing
+// the same price form one group with a single unlock target — the base
+// target plus a cushion that grows exponentially with that price (see
+// surplusForPrice) — independent of every other group's cushion (unlocks
+// are not cumulative). Reaching a group's target unlocks that whole group
+// (and, since targets grow with price, every cheaper group too); at month
+// end any single reward from the unlocked groups may be chosen.
 const REWARD_EXPONENTIAL_BASE = 3;
 const REWARD_SURPLUS_FACTOR = 200;
 const REWARD_PRICE_EXPONENT_INTERVAL = 100;
 // Unpriced items are treated as costing this much for threshold purposes.
 const UNPRICED_REFERENCE_PRICE = 400;
 
-// Cushion a single reward priced `price` adds on top of the previous
-// reward's cushion: exponential in price, 200 * (3 ** (price / 100) - 1) —
-// e.g. a $100 reward adds $400 of cushion, $200 adds $1,600, $300 adds
-// $5,200. Invalid or non-positive prices add no cushion.
+// Surplus above the base target required to unlock a reward (group) priced
+// `price`: exponential in price, 200 * (3 ** (price / 100) - 1) — e.g. a
+// $100 reward needs $400 of cushion, $200 needs $1,600, $300 needs $5,200.
+// Invalid or non-positive prices need no cushion.
 export function surplusForPrice(price: number): number {
   if (!Number.isFinite(price) || price <= 0) return 0;
   return REWARD_SURPLUS_FACTOR * (REWARD_EXPONENTIAL_BASE ** (price / REWARD_PRICE_EXPONENT_INTERVAL) - 1);
@@ -55,8 +56,20 @@ export interface WishlistData {
 export interface Reward {
   item: WishlistItem;
   imageUrl: string | null;
-  // Balance above baseTarget needed to unlock this item, including the
-  // cushions of every cheaper reward before it (rewards are sequential).
+  // Balance above baseTarget needed to unlock this item's price group.
+  // Depends only on this item's price — unlocks are not cumulative.
+  requiredSurplus: number;
+  requiredBalance: number;
+  unlocked: boolean;
+  amountToGo: number;
+}
+
+// All rewards sharing one price value, with the single target balance that
+// unlocks the whole group. Unpriced rewards group together (price null)
+// and use UNPRICED_REFERENCE_PRICE for their target.
+export interface RewardGroup {
+  price: number | null;
+  rewards: Reward[];
   requiredSurplus: number;
   requiredBalance: number;
   unlocked: boolean;
@@ -70,10 +83,13 @@ export interface RewardProgress {
   surplus: number | null;
   // All eligible rewards, sorted ascending by price (unpriced items last).
   rewards: Reward[];
-  // Featured pick among unlocked rewards: the last one unlocked in the
-  // price-ordered sequence (i.e. the most expensive unlocked reward).
+  // Rewards grouped by identical price value, ascending (unpriced last).
+  groups: RewardGroup[];
+  // Featured representative among unlocked rewards: the most expensive
+  // unlocked reward (last in price order). Any unlocked reward may
+  // actually be chosen at month end.
   earnedReward: Reward | null;
-  // Next reward to unlock: the cheapest locked reward in price order.
+  // Next reward group to unlock: the cheapest locked group in price order.
   nextReward: Reward | null;
 }
 
@@ -129,14 +145,13 @@ export function buildRewards(
     roundedBase > 0 && currentBalance !== null && Number.isFinite(currentBalance);
   const surplus = canUnlock ? (currentBalance as number) - roundedBase : null;
 
-  // Sequential unlocks: each reward's cushion stacks on top of the cushions
-  // of all cheaper rewards before it, so reaching one reward's threshold
-  // does not also satisfy the next reward's.
-  let cumulativeSurplus = 0;
+  // Non-cumulative unlocks: a reward's target depends only on its own
+  // price, so rewards at the same price share one target and reaching a
+  // pricier group's target does not require anything beyond that group's
+  // own cushion.
   const rewards: Reward[] = sorted.map((item) => {
     const priceForThreshold = hasValidPrice(item) ? item.price : UNPRICED_REFERENCE_PRICE;
-    cumulativeSurplus += Math.round(surplusForPrice(priceForThreshold));
-    const requiredSurplus = cumulativeSurplus;
+    const requiredSurplus = Math.round(surplusForPrice(priceForThreshold));
     const requiredBalance = roundedBase + requiredSurplus;
     const unlocked = canUnlock && (currentBalance as number) >= requiredBalance;
     const amountToGo = canUnlock
@@ -153,12 +168,33 @@ export function buildRewards(
     };
   });
 
-  // Featured unlocked pick: the last reward unlocked in sequence (the most
-  // expensive unlocked reward, since the list is price-sorted).
+  // Group contiguous same-price rewards (the list is price-sorted, so equal
+  // prices are adjacent; unpriced items group together at the end). Every
+  // reward in a group shares its price, target, and unlock state.
+  const groups: RewardGroup[] = [];
+  for (const reward of rewards) {
+    const price = hasValidPrice(reward.item) ? reward.item.price : null;
+    const last = groups[groups.length - 1];
+    if (last && last.price === price) {
+      last.rewards.push(reward);
+    } else {
+      groups.push({
+        price,
+        rewards: [reward],
+        requiredSurplus: reward.requiredSurplus,
+        requiredBalance: reward.requiredBalance,
+        unlocked: reward.unlocked,
+        amountToGo: reward.amountToGo,
+      });
+    }
+  }
+
+  // Featured unlocked pick: the most expensive unlocked reward (last in
+  // price order among unlocked rewards).
   const earnedReward = [...rewards].reverse().find((r) => r.unlocked) ?? null;
 
-  // Next to unlock: rewards unlock sequentially in price order, so the
-  // first locked reward in the list is the next one in line.
+  // Next to unlock: targets grow with price, so the first locked reward in
+  // the price-sorted list belongs to the cheapest locked group.
   const nextReward = rewards.find((r) => !r.unlocked) ?? null;
 
   return {
@@ -166,6 +202,7 @@ export function buildRewards(
     currentBalance,
     surplus,
     rewards,
+    groups,
     earnedReward,
     nextReward,
   };
