@@ -856,13 +856,15 @@ export const App: React.FC = () => {
 
       {/* Mobile Bottom Navigation */}
       <nav className="mobile-nav" aria-label="Primary navigation">
-        {NAV_ITEMS.slice(0, 6).map((item) => {
+        {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           return (
             <button
               key={item.key}
               className={`mobile-nav-btn ${tab === item.key ? 'active' : ''}`}
               onClick={() => setTab(item.key)}
+              aria-label={item.label}
+              aria-current={tab === item.key ? 'page' : undefined}
             >
               <Icon size={18} />
               <span>{item.shortLabel}</span>
