@@ -363,7 +363,7 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
         <div className="card-header">
           <div>
             <h3 className="card-title">Net Worth Over Time</h3>
-            <p className="card-subtitle">Tracks assets across synced snapshots</p>
+            <p className="card-subtitle">Tracks net worth across synced snapshots</p>
           </div>
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
             <div className="segmented">
@@ -454,9 +454,9 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
           <ResponsiveContainer>
             <AreaChart data={series}>
               <defs>
-                <linearGradient id="assetsGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#10b981" stopOpacity={0.14} />
-                  <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                <linearGradient id="nwGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#4f46e5" stopOpacity={0.25} />
+                  <stop offset="95%" stopColor="#4f46e5" stopOpacity={0} />
                 </linearGradient>
               </defs>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
@@ -473,11 +473,11 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
               <Tooltip formatter={(val) => formatCurrency(Number(val))} />
               <Area
                 type="monotone"
-                dataKey="assets"
-                name="Assets"
-                stroke="#10b981"
-                strokeWidth={2}
-                fill="url(#assetsGrad)"
+                dataKey="netWorth"
+                name="Net Worth"
+                stroke="#4f46e5"
+                strokeWidth={2.5}
+                fill="url(#nwGrad)"
               />
             </AreaChart>
           </ResponsiveContainer>
