@@ -7,63 +7,26 @@ export const WISHLIST_REPO_URL =
 
 const WISHLIST_CACHE_KEY = 'caseys-budget-wishlist-cache-v1';
 
-// Choose-any-up-to reward model: keeping a surplus above the base target
-// raises the maximum reward price Casey may choose. Higher price bands cost
-// progressively more surplus per $1 of reward price (no per-item ratchet):
-// the first $50 of price is free at the base target, then each extra $1
-// requires $4, $6, then $8 of surplus as the price crosses $125 / $225.
-export interface RewardBand {
-  bandIndex: number; // 0-based
-  maxPrice: number | null; // null = unbounded top band ($225+)
-}
-
-export const REWARD_BANDS: RewardBand[] = [
-  { bandIndex: 0, maxPrice: 50 },
-  { bandIndex: 1, maxPrice: 125 },
-  { bandIndex: 2, maxPrice: 225 },
-  { bandIndex: 3, maxPrice: null },
-];
-
-const STARTER_BAND_MAX_PRICE = 50;
-const BAND2_MAX_PRICE = 125;
-const BAND3_MAX_PRICE = 225;
-const BAND2_SURPLUS_PER_DOLLAR = 4;
-const BAND3_SURPLUS_PER_DOLLAR = 6;
-const TOP_BAND_SURPLUS_PER_DOLLAR = 8;
+// Flat sequential reward model: every eligible wishlist item is an
+// individual reward, listed in ascending price order. Rewards unlock one
+// after another in that order. Each reward contributes its own cushion —
+// growing exponentially with its price (see surplusForPrice) — on top of
+// the cushions of all cheaper rewards before it, so the cushion needed to
+// unlock one reward does not count toward the next: two $100 rewards, for
+// example, unlock at +$400 and +$800 above the base target.
+const REWARD_EXPONENTIAL_BASE = 3;
+const REWARD_SURPLUS_FACTOR = 200;
+const REWARD_PRICE_EXPONENT_INTERVAL = 100;
 // Unpriced items are treated as costing this much for threshold purposes.
 const UNPRICED_REFERENCE_PRICE = 400;
 
-export function bandIndexForPrice(price: number | null): number {
-  if (typeof price !== 'number' || !Number.isFinite(price) || price <= 0) {
-    return REWARD_BANDS.length - 1;
-  }
-  if (price <= STARTER_BAND_MAX_PRICE) return 0;
-  if (price <= BAND2_MAX_PRICE) return 1;
-  if (price <= BAND3_MAX_PRICE) return 2;
-  return 3;
-}
-
-// Surplus above the base target required to unlock a reward priced `price`.
-// Continuous and monotonic in price, with a steeper slope in each higher band.
+// Cushion a single reward priced `price` adds on top of the previous
+// reward's cushion: exponential in price, 200 * (3 ** (price / 100) - 1) —
+// e.g. a $100 reward adds $400 of cushion, $200 adds $1,600, $300 adds
+// $5,200. Invalid or non-positive prices add no cushion.
 export function surplusForPrice(price: number): number {
-  if (price <= STARTER_BAND_MAX_PRICE) return 0;
-  if (price <= BAND2_MAX_PRICE) return BAND2_SURPLUS_PER_DOLLAR * (price - STARTER_BAND_MAX_PRICE);
-  const atBand2Ceiling = BAND2_SURPLUS_PER_DOLLAR * (BAND2_MAX_PRICE - STARTER_BAND_MAX_PRICE);
-  if (price <= BAND3_MAX_PRICE) {
-    return atBand2Ceiling + BAND3_SURPLUS_PER_DOLLAR * (price - BAND2_MAX_PRICE);
-  }
-  const atBand3Ceiling = atBand2Ceiling + BAND3_SURPLUS_PER_DOLLAR * (BAND3_MAX_PRICE - BAND2_MAX_PRICE);
-  return atBand3Ceiling + TOP_BAND_SURPLUS_PER_DOLLAR * (price - BAND3_MAX_PRICE);
-}
-
-// Inverse of surplusForPrice: the most expensive reward a given surplus unlocks.
-export function affordableMaxPriceForSurplus(surplus: number): number {
-  if (surplus <= 0) return STARTER_BAND_MAX_PRICE;
-  const atBand2Ceiling = BAND2_SURPLUS_PER_DOLLAR * (BAND2_MAX_PRICE - STARTER_BAND_MAX_PRICE);
-  const atBand3Ceiling = atBand2Ceiling + BAND3_SURPLUS_PER_DOLLAR * (BAND3_MAX_PRICE - BAND2_MAX_PRICE);
-  if (surplus <= atBand2Ceiling) return STARTER_BAND_MAX_PRICE + surplus / BAND2_SURPLUS_PER_DOLLAR;
-  if (surplus <= atBand3Ceiling) return BAND2_MAX_PRICE + (surplus - atBand2Ceiling) / BAND3_SURPLUS_PER_DOLLAR;
-  return BAND3_MAX_PRICE + (surplus - atBand3Ceiling) / TOP_BAND_SURPLUS_PER_DOLLAR;
+  if (!Number.isFinite(price) || price <= 0) return 0;
+  return REWARD_SURPLUS_FACTOR * (REWARD_EXPONENTIAL_BASE ** (price / REWARD_PRICE_EXPONENT_INTERVAL) - 1);
 }
 
 export interface WishlistItem {
@@ -89,11 +52,12 @@ export interface WishlistData {
   items: WishlistItem[];
 }
 
-export interface RewardTier {
+export interface Reward {
   item: WishlistItem;
-  bandIndex: number; // 0-based price band (see REWARD_BANDS)
   imageUrl: string | null;
-  requiredSurplus: number; // balance above baseTarget needed to unlock this item
+  // Balance above baseTarget needed to unlock this item, including the
+  // cushions of every cheaper reward before it (rewards are sequential).
+  requiredSurplus: number;
   requiredBalance: number;
   unlocked: boolean;
   amountToGo: number;
@@ -104,13 +68,13 @@ export interface RewardProgress {
   currentBalance: number | null;
   // currentBalance - baseTarget (negative when below target); null when unknown/invalid
   surplus: number | null;
-  // Most expensive reward the current surplus unlocks; 0 when below base.
-  affordableMaxPrice: number | null;
-  tiers: RewardTier[];
-  // Featured pick among unlocked items: highest band, then most recently added.
-  earnedTier: RewardTier | null;
-  // Earliest locked item to unlock next.
-  nextTier: RewardTier | null;
+  // All eligible rewards, sorted ascending by price (unpriced items last).
+  rewards: Reward[];
+  // Featured pick among unlocked rewards: the last one unlocked in the
+  // price-ordered sequence (i.e. the most expensive unlocked reward).
+  earnedReward: Reward | null;
+  // Next reward to unlock: the cheapest locked reward in price order.
+  nextReward: Reward | null;
 }
 
 export function resolveWishlistImageUrl(item: WishlistItem): string | null {
@@ -128,18 +92,7 @@ function hasValidPrice(item: WishlistItem): item is WishlistItem & { price: numb
   return typeof item.price === 'number' && Number.isFinite(item.price) && item.price > 0;
 }
 
-// Newest first (createdAt descending); missing dates sort last. Ties break
-// alphabetically by title, then id, so ordering never depends on input order.
-function compareNewestFirst(a: WishlistItem, b: WishlistItem): number {
-  const aDate = a.createdAt ?? '';
-  const bDate = b.createdAt ?? '';
-  if (aDate !== bDate) return bDate.localeCompare(aDate);
-  const byTitle = a.title.localeCompare(b.title);
-  if (byTitle !== 0) return byTitle;
-  return a.id.localeCompare(b.id);
-}
-
-export function buildRewardTiers(
+export function buildRewards(
   items: WishlistItem[],
   baseTarget: number,
   currentBalance: number | null
@@ -175,12 +128,15 @@ export function buildRewardTiers(
   const canUnlock =
     roundedBase > 0 && currentBalance !== null && Number.isFinite(currentBalance);
   const surplus = canUnlock ? (currentBalance as number) - roundedBase : null;
-  const affordableMaxPrice =
-    surplus === null ? null : surplus < 0 ? 0 : affordableMaxPriceForSurplus(surplus);
 
-  const tiers: RewardTier[] = sorted.map((item) => {
+  // Sequential unlocks: each reward's cushion stacks on top of the cushions
+  // of all cheaper rewards before it, so reaching one reward's threshold
+  // does not also satisfy the next reward's.
+  let cumulativeSurplus = 0;
+  const rewards: Reward[] = sorted.map((item) => {
     const priceForThreshold = hasValidPrice(item) ? item.price : UNPRICED_REFERENCE_PRICE;
-    const requiredSurplus = Math.round(surplusForPrice(priceForThreshold));
+    cumulativeSurplus += Math.round(surplusForPrice(priceForThreshold));
+    const requiredSurplus = cumulativeSurplus;
     const requiredBalance = roundedBase + requiredSurplus;
     const unlocked = canUnlock && (currentBalance as number) >= requiredBalance;
     const amountToGo = canUnlock
@@ -189,7 +145,6 @@ export function buildRewardTiers(
 
     return {
       item,
-      bandIndex: bandIndexForPrice(hasValidPrice(item) ? item.price : null),
       imageUrl: resolveWishlistImageUrl(item),
       requiredSurplus,
       requiredBalance,
@@ -198,34 +153,21 @@ export function buildRewardTiers(
     };
   });
 
-  // Featured unlocked pick: highest band Casey can afford, then the most
-  // recently added item in that band (choose-any-up-to within the band).
-  const earnedTier =
-    [...tiers]
-      .filter((t) => t.unlocked)
-      .sort((a, b) => {
-        if (a.bandIndex !== b.bandIndex) return b.bandIndex - a.bandIndex;
-        return compareNewestFirst(a.item, b.item);
-      })[0] ?? null;
+  // Featured unlocked pick: the last reward unlocked in sequence (the most
+  // expensive unlocked reward, since the list is price-sorted).
+  const earnedReward = [...rewards].reverse().find((r) => r.unlocked) ?? null;
 
-  // Next to unlock: lowest required balance, then lowest band, then newest.
-  const nextTier =
-    [...tiers]
-      .filter((t) => !t.unlocked)
-      .sort((a, b) => {
-        if (a.requiredBalance !== b.requiredBalance) return a.requiredBalance - b.requiredBalance;
-        if (a.bandIndex !== b.bandIndex) return a.bandIndex - b.bandIndex;
-        return compareNewestFirst(a.item, b.item);
-      })[0] ?? null;
+  // Next to unlock: rewards unlock sequentially in price order, so the
+  // first locked reward in the list is the next one in line.
+  const nextReward = rewards.find((r) => !r.unlocked) ?? null;
 
   return {
     baseTarget: roundedBase,
     currentBalance,
     surplus,
-    affordableMaxPrice,
-    tiers,
-    earnedTier,
-    nextTier,
+    rewards,
+    earnedReward,
+    nextReward,
   };
 }
 

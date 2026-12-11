@@ -1687,38 +1687,50 @@ input {
   color: var(--forest);
 }
 
-.reward-tiers-wrap {
+/* One marker per reward, positioned at its unlock balance on the bar */
+.reward-progress-track {
+  position: relative;
+  overflow: visible;
+}
+
+.reward-marker {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 2px solid var(--text-faint);
+}
+
+.reward-marker-unlocked {
+  background: var(--forest);
+  border-color: var(--forest);
+}
+
+.reward-marker-next {
+  width: 13px;
+  height: 13px;
+  background: var(--surface);
+  border-color: var(--forest);
+  box-shadow: 0 0 0 2px var(--forest-soft);
+  z-index: 1;
+}
+
+.reward-list-wrap {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
-.reward-tier-list {
+.reward-list {
   display: flex;
   flex-direction: column;
   gap: 7px;
 }
 
-.reward-band-group {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-
-.reward-band-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 0.78rem;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
-  color: var(--forest);
-  padding: 4px 2px 0;
-}
-
-.reward-tier-row {
+.reward-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1729,42 +1741,42 @@ input {
   background: var(--surface);
 }
 
-.reward-tier-row-unlocked {
+.reward-row-unlocked {
   background: var(--surface-subtle);
 }
 
-.reward-tier-row-active {
+.reward-row-active {
   background: var(--forest-soft);
   border-color: rgba(27, 67, 50, 0.3);
 }
 
-.reward-tier-left {
+.reward-row-left {
   display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
 }
 
-.reward-tier-icon {
+.reward-row-icon {
   color: var(--text-faint);
   display: grid;
   place-items: center;
   flex-shrink: 0;
 }
 
-.reward-tier-row-unlocked .reward-tier-icon,
-.reward-tier-row-active .reward-tier-icon {
+.reward-row-unlocked .reward-row-icon,
+.reward-row-active .reward-row-icon {
   color: var(--forest);
 }
 
-.reward-tier-info {
+.reward-row-info {
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
 }
 
-.reward-tier-name {
+.reward-row-name {
   font-size: 0.86rem;
   font-weight: 600;
   color: var(--text);
@@ -1774,36 +1786,36 @@ input {
   text-overflow: ellipsis;
 }
 
-.reward-tier-name:hover {
+.reward-row-name:hover {
   color: var(--forest);
   text-decoration: underline;
 }
 
-.reward-tier-meta {
+.reward-row-meta {
   font-size: 0.74rem;
   color: var(--text-muted);
 }
 
-.reward-tier-right {
+.reward-row-right {
   text-align: right;
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
 }
 
-.reward-tier-balance {
+.reward-row-balance {
   display: block;
   font-size: 0.9rem;
   font-weight: 700;
   color: var(--text);
 }
 
-.reward-tier-status {
+.reward-row-status {
   font-size: 0.73rem;
   color: var(--text-muted);
 }
 
-.reward-tier-row-unlocked .reward-tier-status,
-.reward-tier-row-active .reward-tier-status {
+.reward-row-unlocked .reward-row-status,
+.reward-row-active .reward-row-status {
   color: var(--forest);
   font-weight: 600;
 }

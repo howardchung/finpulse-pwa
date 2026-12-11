@@ -10,10 +10,8 @@ import {
 } from 'lucide-react';
 import { formatCurrency } from '../lib/sheet';
 import {
-  buildRewardTiers,
-  REWARD_BANDS,
+  buildRewards,
   WISHLIST_REPO_URL,
-  type RewardTier,
   type WishlistItem,
 } from '../lib/wishlist';
 
@@ -32,51 +30,60 @@ export function MonthlyRewardCard({
   loading,
   error,
 }: MonthlyRewardCardProps) {
-  const [showAllTiers, setShowAllTiers] = useState(false);
+  const [showAllRewards, setShowAllRewards] = useState(false);
 
   const progress = useMemo(
-    () => buildRewardTiers(items, baseTarget, currentBalance),
+    () => buildRewards(items, baseTarget, currentBalance),
     [items, baseTarget, currentBalance]
   );
 
   const monthName = new Date().toLocaleDateString('en-US', { month: 'long' });
-  const featured = progress.earnedTier ?? progress.nextTier;
-  const isUnlocked = progress.earnedTier !== null;
+  const featured = progress.earnedReward ?? progress.nextReward;
+  const isUnlocked = progress.earnedReward !== null;
 
-  // Progress bar tracks the segment between the previous distinct unlock
-  // threshold and the next tier (100% if all tiers unlocked), so reaching a
-  // tier starts the next segment at 0% instead of ~100%.
-  const goalTier = progress.nextTier ?? progress.earnedTier;
-  const distinctThresholds = [...new Set(progress.tiers.map((t) => t.requiredBalance))].sort(
-    (a, b) => a - b
-  );
-  const segmentStart = goalTier
-    ? [...distinctThresholds].reverse().find((v) => v < goalTier.requiredBalance) ?? 0
-    : 0;
+  // The progress bar spans the full reward ladder, from the base target to
+  // the most expensive reward's unlock balance, with a marker at each
+  // reward's own unlock balance. Fill is how far the current balance has
+  // travelled along that span (0% below the base target, 100% at the top).
+  const barStart = progress.baseTarget;
+  const barEnd = Math.max(barStart, ...progress.rewards.map((r) => r.requiredBalance));
+  const barSpan = barEnd - barStart;
+  const markerPct = (requiredBalance: number): number =>
+    barSpan > 0 ? Math.min(100, Math.max(0, ((requiredBalance - barStart) / barSpan) * 100)) : 0;
   const barPct =
-    goalTier && currentBalance !== null && goalTier.requiredBalance > segmentStart
-      ? Math.min(
-          100,
-          Math.max(
-            0,
-            Math.round(((currentBalance - segmentStart) / (goalTier.requiredBalance - segmentStart)) * 100)
-          )
-        )
-      : goalTier && currentBalance !== null && currentBalance >= goalTier.requiredBalance
-        ? 100
-        : 0;
+    currentBalance === null
+      ? 0
+      : barSpan > 0
+        ? Math.min(100, Math.max(0, Math.round(((currentBalance - barStart) / barSpan) * 100)))
+        : currentBalance >= barEnd
+          ? 100
+          : 0;
 
-  const bandLabel = (bandIndex: number): string => {
-    const band = REWARD_BANDS[bandIndex];
-    if (!band) return `Tier ${bandIndex + 1}`;
-    return band.maxPrice === null ? `Tier ${bandIndex + 1} · $225+` : `Tier ${bandIndex + 1} · Up to ${formatCurrency(band.maxPrice)}`;
-  };
-  const bandGroups: Array<{ bandIndex: number; tiers: RewardTier[] }> = REWARD_BANDS.map(
-    (band) => ({
-      bandIndex: band.bandIndex,
-      tiers: progress.tiers.filter((t) => t.bandIndex === band.bandIndex),
-    })
-  ).filter((g) => g.tiers.length > 0);
+  const rewardBar = (
+    <div className="progress-track reward-progress-track">
+      <div className="progress-fill" style={{ width: `${barPct}%` }} />
+      {progress.rewards.map((reward) => {
+        const isNext = progress.nextReward?.item.id === reward.item.id;
+        return (
+          <span
+            key={reward.item.id}
+            className={
+              isNext
+                ? 'reward-marker reward-marker-next'
+                : reward.unlocked
+                  ? 'reward-marker reward-marker-unlocked'
+                  : 'reward-marker'
+            }
+            style={{ left: `${markerPct(reward.requiredBalance)}%` }}
+            title={`${reward.item.title} — unlocks at ${formatCurrency(reward.requiredBalance)}${
+              reward.item.price !== null ? ` (${formatCurrency(reward.item.price)} value)` : ''
+            }`}
+            aria-hidden="true"
+          />
+        );
+      })}
+    </div>
+  );
 
   return (
     <section id="reward" className="card section-card reward-card">
@@ -89,8 +96,9 @@ export function MonthlyRewardCard({
             </span>
           </h2>
           <p className="section-subtitle">
-            Hit your Business Checking target to choose any reward up to $50 — extra cushion raises
-            your limit, and higher tiers cost progressively more per $1
+            Rewards unlock in price order as your Business Checking balance grows above target —
+            each one adds its own cushion, growing exponentially with its price, on top of the
+            previous reward&rsquo;s
           </p>
         </div>
 
@@ -106,23 +114,23 @@ export function MonthlyRewardCard({
         </a>
       </div>
 
-      {loading && progress.tiers.length === 0 && (
+      {loading && progress.rewards.length === 0 && (
         <div className="skeleton skeleton-hero" aria-label="Loading monthly rewards" />
       )}
 
-      {error && progress.tiers.length === 0 && (
+      {error && progress.rewards.length === 0 && (
         <div className="empty-state">
           <p>Couldn&rsquo;t load wishlist rewards ({error}).</p>
         </div>
       )}
 
-      {!loading && !error && progress.tiers.length === 0 && (
+      {!loading && !error && progress.rewards.length === 0 && (
         <div className="empty-state">
           <p>No reward-eligible items found in wishlist-vault yet.</p>
         </div>
       )}
 
-      {!loading && !error && progress.tiers.length > 0 && progress.baseTarget <= 0 && (
+      {!loading && !error && progress.rewards.length > 0 && progress.baseTarget <= 0 && (
         <div className="empty-state">
           <p>Rewards unlock once a monthly Business Checking target is set.</p>
         </div>
@@ -158,17 +166,12 @@ export function MonthlyRewardCard({
                 {isUnlocked ? (
                   <span className="badge badge-reward-earned">
                     <Sparkles size={11} aria-hidden="true" />
-                    {featured.bandIndex > 0
-                      ? `Upgraded · ${bandLabel(featured.bandIndex)} Unlocked!`
-                      : 'Starter reward unlocked!'}
-                    {progress.affordableMaxPrice !== null && progress.affordableMaxPrice > 0
-                      ? ` · Choose up to ${formatCurrency(progress.affordableMaxPrice)}`
-                      : ''}
+                    Reward unlocked!
                   </span>
                 ) : (
                   <span className="badge badge-reward-locked">
                     <Lock size={11} aria-hidden="true" />
-                    {bandLabel(featured.bandIndex)} · Unlock at {formatCurrency(featured.requiredBalance)}
+                    Unlocks at {formatCurrency(featured.requiredBalance)}
                   </span>
                 )}
                 {featured.item.price !== null && (
@@ -189,130 +192,113 @@ export function MonthlyRewardCard({
               </a>
 
               <div className="reward-progress-wrap">
-                {progress.nextTier ? (
+                {progress.nextReward ? (
                   <>
                     <div className="reward-progress-top">
                       <span>
                         {isUnlocked ? (
                           <>
-                            Next upgrade: <strong>{progress.nextTier.item.title}</strong>
+                            Next reward: <strong>{progress.nextReward.item.title}</strong>
                           </>
                         ) : currentBalance !== null ? (
                           <>
                             Business Checking: <strong>{formatCurrency(currentBalance)}</strong> /{' '}
-                            {formatCurrency(progress.nextTier.requiredBalance)}
+                            {formatCurrency(progress.nextReward.requiredBalance)}
                           </>
                         ) : (
                           <>
                             Target balance:{' '}
-                            <strong>{formatCurrency(progress.nextTier.requiredBalance)}</strong>
+                            <strong>{formatCurrency(progress.nextReward.requiredBalance)}</strong>
                           </>
                         )}
                       </span>
                       {currentBalance !== null && (
                         <span className="reward-togo">
-                          {formatCurrency(progress.nextTier.amountToGo)} to go
+                          {formatCurrency(progress.nextReward.amountToGo)} to go
                         </span>
                       )}
                     </div>
-                    {currentBalance !== null && (
-                      <div className="progress-track">
-                        <div className="progress-fill" style={{ width: `${barPct}%` }} />
-                      </div>
-                    )}
+                    {rewardBar}
                   </>
                 ) : (
-                  <div className="reward-maxed">
-                    <CheckCircle2 size={14} aria-hidden="true" />
-                    <span>Top reward tier reached for {monthName}!</span>
-                  </div>
+                  <>
+                    <div className="reward-maxed">
+                      <CheckCircle2 size={14} aria-hidden="true" />
+                      <span>All rewards unlocked for {monthName}!</span>
+                    </div>
+                    {rewardBar}
+                  </>
                 )}
               </div>
             </div>
           </div>
 
-          {progress.tiers.length > 1 && (
-            <div className="reward-tiers-wrap">
+          {progress.rewards.length > 1 && (
+            <div className="reward-list-wrap">
               <button
                 type="button"
                 className="reserve-toggle-btn"
-                onClick={() => setShowAllTiers((v) => !v)}
-                aria-expanded={showAllTiers}
+                onClick={() => setShowAllRewards((v) => !v)}
+                aria-expanded={showAllRewards}
               >
                 <span>
-                  {showAllTiers ? 'Hide' : 'View'} all {progress.tiers.length} reward options
+                  {showAllRewards ? 'Hide' : 'View'} all {progress.rewards.length} rewards
                 </span>
-                {showAllTiers ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                {showAllRewards ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
               </button>
 
-              {showAllTiers && (
-                <div className="reward-tier-list">
-                  {bandGroups.map((group) => {
-                    const bandEntryBalance = Math.min(...group.tiers.map((t) => t.requiredBalance));
-                    const bandUnlocked = group.tiers.some((t) => t.unlocked);
+              {showAllRewards && (
+                <div className="reward-list">
+                  {progress.rewards.map((reward) => {
+                    const isCurrentEarned = progress.earnedReward?.item.id === reward.item.id;
                     return (
-                      <div key={group.bandIndex} className="reward-band-group">
-                        <div className="reward-band-header">
-                          <span>{bandLabel(group.bandIndex)}</span>
-                          <span>
-                            {bandUnlocked ? 'Unlocked' : `From ${formatCurrency(bandEntryBalance)}`}
+                      <div
+                        key={reward.item.id}
+                        className={
+                          isCurrentEarned
+                            ? 'reward-row reward-row-active'
+                            : reward.unlocked
+                              ? 'reward-row reward-row-unlocked'
+                              : 'reward-row'
+                        }
+                      >
+                        <div className="reward-row-left">
+                          <span className="reward-row-icon" aria-hidden="true">
+                            {reward.unlocked ? (
+                              <CheckCircle2 size={16} />
+                            ) : (
+                              <Lock size={15} />
+                            )}
+                          </span>
+                          <div className="reward-row-info">
+                            <a
+                              href={reward.item.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="reward-row-name"
+                            >
+                              {reward.item.title}
+                            </a>
+                            <span className="reward-row-meta">
+                              {reward.item.price !== null
+                                ? `${formatCurrency(reward.item.price)} value`
+                                : 'Price TBD'}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="reward-row-right">
+                          <span className="reward-row-balance">
+                            {formatCurrency(reward.requiredBalance)}
+                          </span>
+                          <span className="reward-row-status">
+                            {reward.unlocked
+                              ? 'Unlocked'
+                              : currentBalance !== null
+                                ? `${formatCurrency(reward.amountToGo)} to go`
+                                : 'Target'}
                           </span>
                         </div>
-                        {group.tiers.map((tier) => {
-                          const isCurrentEarned = progress.earnedTier?.item.id === tier.item.id;
-                          return (
-                            <div
-                              key={tier.item.id}
-                              className={
-                                isCurrentEarned
-                                  ? 'reward-tier-row reward-tier-row-active'
-                                  : tier.unlocked
-                                    ? 'reward-tier-row reward-tier-row-unlocked'
-                                    : 'reward-tier-row'
-                              }
-                            >
-                              <div className="reward-tier-left">
-                                <span className="reward-tier-icon" aria-hidden="true">
-                                  {tier.unlocked ? (
-                                    <CheckCircle2 size={16} />
-                                  ) : (
-                                    <Lock size={15} />
-                                  )}
-                                </span>
-                                <div className="reward-tier-info">
-                                  <a
-                                    href={tier.item.url}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="reward-tier-name"
-                                  >
-                                    {tier.item.title}
-                                  </a>
-                                  <span className="reward-tier-meta">
-                                    Tier {tier.bandIndex + 1}
-                                    {tier.item.price !== null
-                                      ? ` · ${formatCurrency(tier.item.price)} value`
-                                      : ' · Price TBD'}
-                                    {tier.bandIndex === 0 ? ' · Base target' : ' · Upgrade'}
-                                  </span>
-                                </div>
-                              </div>
-
-                              <div className="reward-tier-right">
-                                <span className="reward-tier-balance">
-                                  {formatCurrency(tier.requiredBalance)}
-                                </span>
-                                <span className="reward-tier-status">
-                                  {tier.unlocked
-                                    ? 'Unlocked'
-                                    : currentBalance !== null
-                                      ? `${formatCurrency(tier.amountToGo)} to go`
-                                      : 'Target'}
-                                </span>
-                              </div>
-                            </div>
-                          );
-                        })}
                       </div>
                     );
                   })}
