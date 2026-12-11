@@ -5,9 +5,9 @@ import {
   deriveTaxDefaultsFromBudget,
   estimateAnnualTaxes,
   getSelectableTaxYears,
-  getTaxParamsForYear,
   type TaxInputs,
 } from '../lib/taxes';
+import { getTaxParamsForYear } from '../../lib/tax';
 
 interface TaxEstimatorProps {
   items: BudgetItem[];
@@ -34,7 +34,10 @@ export function TaxEstimator({ items }: TaxEstimatorProps) {
     [sheetDefaults, overrides]
   );
 
-  const yearParams = useMemo(() => getTaxParamsForYear(inputs.taxYear), [inputs.taxYear]);
+  const yearParams = useMemo(
+    () => getTaxParamsForYear(inputs.taxYear).params,
+    [inputs.taxYear]
+  );
   const estimate = useMemo(() => estimateAnnualTaxes(inputs), [inputs]);
   const isModified = Object.keys(overrides).length > 0;
 
@@ -46,8 +49,6 @@ export function TaxEstimator({ items }: TaxEstimatorProps) {
     estimate.totalTax > 0 ? (estimate.federalIncomeTax / estimate.totalTax) * 100 : 0;
   const seShare =
     estimate.totalTax > 0 ? (estimate.selfEmploymentTax / estimate.totalTax) * 100 : 0;
-  const stateShare =
-    estimate.totalTax > 0 ? (estimate.stateIncomeTax / estimate.totalTax) * 100 : 0;
 
   return (
     <section id="taxes" className="card section-card">
@@ -76,7 +77,6 @@ export function TaxEstimator({ items }: TaxEstimatorProps) {
                 onClick={() => update('taxYear', yr)}
               >
                 {yr}
-                {getTaxParamsForYear(yr).isProjected ? ' (est.)' : ''}
               </button>
             ))}
           </div>
@@ -146,13 +146,6 @@ export function TaxEstimator({ items }: TaxEstimatorProps) {
               style={{ width: `${seShare}%` }}
               title={`Self-Employment Tax: ${formatCurrency(estimate.selfEmploymentTax)}`}
             />
-            {stateShare > 0 && (
-              <div
-                className="tax-bar-seg tax-bar-state"
-                style={{ width: `${stateShare}%` }}
-                title={`State Income Tax: ${formatCurrency(estimate.stateIncomeTax)}`}
-              />
-            )}
           </div>
           <div className="tax-bar-legend">
             <span className="legend-item">
@@ -163,12 +156,6 @@ export function TaxEstimator({ items }: TaxEstimatorProps) {
               <span className="legend-dot tax-bar-se" />
               Self-Employment ({Math.round(seShare)}%)
             </span>
-            {stateShare > 0 && (
-              <span className="legend-item">
-                <span className="legend-dot tax-bar-state" />
-                State ({Math.round(stateShare)}%)
-              </span>
-            )}
           </div>
         </div>
       )}
@@ -253,20 +240,6 @@ export function TaxEstimator({ items }: TaxEstimatorProps) {
               </div>
             </label>
 
-            <label className="tax-field">
-              <span>State Income Tax Rate</span>
-              <div className="tax-input-wrap">
-                <input
-                  type="number"
-                  min={0}
-                  max={15}
-                  step={0.5}
-                  value={inputs.stateTaxRatePct}
-                  onChange={(e) => update('stateTaxRatePct', parseNumInput(e.target.value))}
-                />
-                <span className="tax-input-suffix">%</span>
-              </div>
-            </label>
           </div>
 
           <div className="tax-toggles">
@@ -287,7 +260,7 @@ export function TaxEstimator({ items }: TaxEstimatorProps) {
               />
               <span>
                 Use itemized deduction instead of{' '}
-                {formatCurrency(yearParams.standardDeduction)} standard
+                {formatCurrency(yearParams.standardDeduction.single)} standard
               </span>
             </label>
 
@@ -371,12 +344,6 @@ export function TaxEstimator({ items }: TaxEstimatorProps) {
               <span>Self-Employment Tax (15.3% on 92.35%)</span>
               <span>{formatCurrency(estimate.selfEmploymentTax)}</span>
             </div>
-            {estimate.stateIncomeTax > 0 && (
-              <div className="waterfall-row">
-                <span>State Income Tax ({inputs.stateTaxRatePct}%)</span>
-                <span>{formatCurrency(estimate.stateIncomeTax)}</span>
-              </div>
-            )}
             <div className="waterfall-row waterfall-total">
               <span>Total Estimated {inputs.taxYear} Tax</span>
               <span>{formatCurrency(estimate.totalTax)}</span>
@@ -415,8 +382,7 @@ export function TaxEstimator({ items }: TaxEstimatorProps) {
 
       <p className="tax-disclaimer">
         Estimate uses {inputs.taxYear} Single federal tax brackets, standard deduction, and Schedule
-        SE rules{yearParams.isProjected ? ` (${inputs.taxYear} inflation-projected)` : ''} (for
-        planning only — confirm quarterly payments with your CPA).
+        SE rules (for planning only — confirm quarterly payments with your CPA).
       </p>
     </section>
   );

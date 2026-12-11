@@ -15,6 +15,7 @@ import {
   calculateFederalTax,
   DEFAULT_TAX_CONFIG,
   extractYtdTaxMetrics,
+  getTaxParamsForYear,
 } from '../lib/tax';
 import { createDemoState } from '../lib/demoData';
 import { extractGitHubConfigFromUrl } from '../lib/githubClient';
@@ -400,6 +401,94 @@ describe('Federal Tax Estimator', () => {
     expect(est.selfEmploymentNet).toBe(18000);
     expect(est.selfEmploymentTax).toBeCloseTo(18000 * 0.9235 * 0.153, 2);
     expect(est.halfSeTaxDeduction).toBeCloseTo(est.selfEmploymentTax * 0.5, 2);
+  });
+
+  it('applies the 20% QBI deduction (Sec. 199A) and honors the include toggle', () => {
+    const emptyYtd = extractYtdTaxMetrics([], DEFAULT_CATEGORIES, 2026);
+    const base = {
+      ...DEFAULT_TAX_CONFIG,
+      taxYear: 2026,
+      filingStatus: 'single' as const,
+      useTrackedIncome: false,
+      manualW2Income: 50000,
+      manual1099Income: 20000,
+      manualBusinessExpenses: 2000,
+      manualInvestmentIncome: 0,
+      manualQualifiedDividends: 0,
+      // Pre-tax 401(k)/health/HSA reduce both AGI and the QBI base.
+      preTax401k: 5000,
+      preTaxHsa: 1000,
+      preTaxHealth: 2000,
+      deductionMode: 'standard' as const,
+    };
+
+    const est = calculateFederalTax({ ...base, includeQbiDeduction: true }, emptyYtd);
+    expect(est.selfEmploymentNet).toBe(18000);
+    // QBI = 20% of (net SE profit - half SE tax - pre-tax 401k/HSA/health), below the
+    // 20%-of-taxable-income cap
+    expect(est.qbiDeduction).toBeCloseTo(
+      (18000 - est.halfSeTaxDeduction - 5000 - 1000 - 2000) * 0.2,
+      2
+    );
+    expect(est.taxableIncome).toBeCloseTo(est.agi - est.deductionApplied - est.qbiDeduction, 2);
+
+    const withoutQbi = calculateFederalTax({ ...base, includeQbiDeduction: false }, emptyYtd);
+    expect(withoutQbi.qbiDeduction).toBe(0);
+    expect(withoutQbi.taxableIncome).toBeCloseTo(est.taxableIncome + est.qbiDeduction, 2);
+    expect(withoutQbi.ordinaryIncomeTax).toBeGreaterThan(est.ordinaryIncomeTax);
+
+    // No self-employment income -> no QBI deduction even when enabled
+    const w2Only = calculateFederalTax(
+      { ...base, manual1099Income: 0, manualBusinessExpenses: 0, includeQbiDeduction: true },
+      emptyYtd
+    );
+    expect(w2Only.qbiDeduction).toBe(0);
+  });
+
+  it('phases out QBI above the single threshold and reaches $0 above the range', () => {
+    expect(getTaxParamsForYear(2026).params.qbiPhaseoutStart).toEqual({
+      single: 201750,
+      mfj: 403500,
+      mfs: 201750,
+      hoh: 201750,
+    });
+    expect(getTaxParamsForYear(2025).params.qbiPhaseoutStart.single).toBe(197300);
+
+    const emptyYtd = extractYtdTaxMetrics([], DEFAULT_CATEGORIES, 2026);
+    const base = {
+      ...DEFAULT_TAX_CONFIG,
+      taxYear: 2026,
+      filingStatus: 'single' as const,
+      useTrackedIncome: false,
+      manual1099Income: 50000,
+      manualBusinessExpenses: 0,
+      manualInvestmentIncome: 0,
+      manualQualifiedDividends: 0,
+      preTax401k: 0,
+      preTaxHsa: 0,
+      preTaxHealth: 0,
+      deductionMode: 'standard' as const,
+      includeQbiDeduction: true,
+    };
+
+    // 2026 Single phase-out: $201,750-$276,750 (75k width). Taxable-before-QBI
+    // of ~$253k lands mid-range, so QBI is reduced but not eliminated.
+    const mid = calculateFederalTax({ ...base, manualW2Income: 220000 }, emptyYtd);
+    const taxableBeforeQbi = mid.agi - mid.deductionApplied;
+    const phaseFactor = 1 - (taxableBeforeQbi - 201750) / 75000;
+    const rawQbi = Math.min(
+      (mid.selfEmploymentNet - mid.halfSeTaxDeduction) * 0.2,
+      taxableBeforeQbi * 0.2
+    );
+    expect(phaseFactor).toBeGreaterThan(0);
+    expect(phaseFactor).toBeLessThan(1);
+    expect(mid.qbiDeduction).toBeCloseTo(rawQbi * phaseFactor, 2);
+    expect(mid.qbiDeduction).toBeLessThan(rawQbi);
+
+    // Above $276,750 the phase-out is complete
+    const above = calculateFederalTax({ ...base, manualW2Income: 300000 }, emptyYtd);
+    expect(above.agi - above.deductionApplied).toBeGreaterThan(276750);
+    expect(above.qbiDeduction).toBe(0);
   });
 
   it('applies stacked 0%/15%/20% Qualified Dividend brackets and 3.8% NIIT', () => {

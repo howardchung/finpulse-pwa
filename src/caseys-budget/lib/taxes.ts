@@ -1,39 +1,6 @@
-import taxParamsJson from '../data/taxParams.json';
 import type { BudgetItem } from './sheet';
-
-export interface YearTaxParams {
-  ssWageBase: number;
-  standardDeduction: number;
-  qbiPhaseoutStart: number;
-  qbiPhaseoutWidth: number;
-  brackets: Array<{ rate: number; upTo: number | null }>;
-  isProjected?: boolean;
-}
-
-export const TAX_PARAMS_BY_YEAR: Record<string, YearTaxParams> = taxParamsJson;
-
-export function getSelectableTaxYears(referenceYear = new Date().getFullYear()): number[] {
-  return [referenceYear, referenceYear + 1];
-}
-
-export function getTaxParamsForYear(year: number): YearTaxParams {
-  const direct = TAX_PARAMS_BY_YEAR[String(year)];
-  if (direct) return direct;
-
-  const availableYears = Object.keys(TAX_PARAMS_BY_YEAR)
-    .map(Number)
-    .filter(Number.isFinite)
-    .sort((a, b) => a - b);
-
-  // Fall back to the nearest available year in taxParams.json
-  let closest = availableYears[availableYears.length - 1];
-  for (const y of availableYears) {
-    if (Math.abs(y - year) <= Math.abs(closest - year)) {
-      closest = y;
-    }
-  }
-  return { ...TAX_PARAMS_BY_YEAR[String(closest)], isProjected: true };
-}
+import type { TaxConfig } from '../../types';
+import { calculateFederalTax, type YtdTaxMetrics } from '../../lib/tax';
 
 export interface TaxInputs {
   taxYear: number;
@@ -45,7 +12,6 @@ export interface TaxInputs {
   useItemizedDeduction: boolean;
   itemizedDeduction: number;
   includeQbiDeduction: boolean;
-  stateTaxRatePct: number;
 }
 
 export interface TaxBracketSlice {
@@ -77,7 +43,6 @@ export interface TaxEstimate {
   totalDeductions: number;
   taxableIncome: number;
   federalIncomeTax: number;
-  stateIncomeTax: number;
   totalTax: number;
   monthlySetAside: number;
   quarterlyEstimatedTax: number;
@@ -87,11 +52,9 @@ export interface TaxEstimate {
   brackets: TaxBracketSlice[];
 }
 
-const SE_EARNINGS_FACTOR = 0.9235;
-const SS_RATE = 0.124;
-const MEDICARE_RATE = 0.029;
-const ADDL_MEDICARE_RATE = 0.009;
-const ADDL_MEDICARE_THRESHOLD_SINGLE = 200000;
+export function getSelectableTaxYears(referenceYear = new Date().getFullYear()): number[] {
+  return [referenceYear, referenceYear + 1];
+}
 
 export function deriveTaxDefaultsFromBudget(
   items: BudgetItem[],
@@ -128,137 +91,121 @@ export function deriveTaxDefaultsFromBudget(
     useItemizedDeduction: false,
     itemizedDeduction: 0,
     includeQbiDeduction: true,
-    stateTaxRatePct: 0,
   };
 }
 
+/**
+ * Casey's estimator shares the main app's federal tax parameters
+ * (src/data/federal-tax-params.json) and calculator (calculateFederalTax).
+ * Her sheet-derived inputs map onto a manual, Single, self-employment-only
+ * TaxConfig; the set-aside figures stay Casey-local below.
+ */
+const EMPTY_YTD: YtdTaxMetrics = {
+  w2Income: 0,
+  freelanceIncome: 0,
+  businessExpenses: 0,
+  investmentIncome: 0,
+  qualifiedDividends: 0,
+  otherIncome: 0,
+  charityDonations: 0,
+  taxesPaid: 0,
+  monthsObserved: 0,
+  annualizationFactor: 1,
+};
+
+function toFederalTaxConfig(inputs: TaxInputs): TaxConfig {
+  return {
+    taxYear: inputs.taxYear,
+    filingStatus: 'single',
+    annualizeYtd: false,
+    useTrackedIncome: false,
+    manualW2Income: 0,
+    // Casey's gross income is entirely business (Schedule C) income
+    manual1099Income: Math.max(0, inputs.grossIncome),
+    manualBusinessExpenses: Math.max(0, inputs.businessDeductions),
+    manualInvestmentIncome: 0,
+    manualQualifiedDividends: 0,
+    shortTermCapGains: 0,
+    longTermCapGains: 0,
+    preTax401k: 0,
+    // "Other deductions" enter as a generic pre-tax amount (above-the-line, reduces QBI base)
+    preTaxHsa: Math.max(0, inputs.otherDeductions),
+    preTaxHealth: 0,
+    seHealthInsuranceDeduction: Math.max(0, inputs.healthInsuranceDeduction),
+    seRetirementContribution: Math.max(0, inputs.retirementContribution),
+    deductionMode: inputs.useItemizedDeduction ? 'itemized' : 'standard',
+    includeQbiDeduction: inputs.includeQbiDeduction,
+    // Casey's itemized amount is a lump sum; carry it in the charity bucket
+    // with SALT/mortgage zeroed so the shared itemized total matches exactly
+    itemizedCharity: Math.max(0, inputs.itemizedDeduction),
+    itemizedMortgageInterest: 0,
+    itemizedSalt: 0,
+    taxCredits: 0,
+    withholdingAndPaid: 0,
+  };
+}
+
+const SE_EARNINGS_FACTOR = 0.9235;
+
 export function estimateAnnualTaxes(inputs: TaxInputs): TaxEstimate {
-  const params = getTaxParamsForYear(inputs.taxYear);
+  const fed = calculateFederalTax(toFederalTaxConfig(inputs), EMPTY_YTD);
+
   const grossIncome = Math.max(0, inputs.grossIncome);
   const businessDeductions = Math.max(0, inputs.businessDeductions);
-  const netBusinessProfit = Math.max(0, grossIncome - businessDeductions);
-
-  // 1. Self-Employment Tax (Schedule SE)
-  const seTaxableEarnings = netBusinessProfit * SE_EARNINGS_FACTOR;
-  const socialSecurityTax = Math.min(seTaxableEarnings, params.ssWageBase) * SS_RATE;
-  const medicareTax = seTaxableEarnings * MEDICARE_RATE;
-  const addlMedicareBase = Math.max(0, seTaxableEarnings - ADDL_MEDICARE_THRESHOLD_SINGLE);
-  const additionalMedicareTax = addlMedicareBase * ADDL_MEDICARE_RATE;
-  const selfEmploymentTax = socialSecurityTax + medicareTax + additionalMedicareTax;
-
-  // Deductible half of SE tax excludes the 0.9% Additional Medicare Tax
-  const deductibleHalfSeTax = (socialSecurityTax + medicareTax) * 0.5;
-
-  // 2. Above-the-line deductions -> AGI
-  const healthInsuranceDeduction = Math.min(
-    Math.max(0, inputs.healthInsuranceDeduction),
-    Math.max(0, netBusinessProfit - deductibleHalfSeTax)
-  );
-  const retirementContribution = Math.max(0, inputs.retirementContribution);
+  const netBusinessProfit = fed.selfEmploymentNet;
   const otherDeductions = Math.max(0, inputs.otherDeductions);
 
-  const agi = Math.max(
-    0,
-    netBusinessProfit -
-      deductibleHalfSeTax -
-      healthInsuranceDeduction -
-      retirementContribution -
-      otherDeductions
-  );
+  // Casey-local semantics: her selfEmploymentTax total includes the 0.9%
+  // Additional Medicare Tax, which the shared estimate reports separately
+  const selfEmploymentTax = fed.selfEmploymentTax + fed.additionalMedicareTax;
+  const federalIncomeTax = fed.ordinaryIncomeTax + fed.qualifiedDividendTax;
 
-  // 3. Standard or Itemized Deduction (Single)
-  const standardDeduction = params.standardDeduction;
-  const appliedPersonalDeduction = inputs.useItemizedDeduction
-    ? Math.max(0, inputs.itemizedDeduction)
-    : standardDeduction;
+  const totalTax = federalIncomeTax + selfEmploymentTax;
 
-  const taxableIncomeBeforeQbi = Math.max(0, agi - appliedPersonalDeduction);
-
-  // 4. QBI Deduction (Section 199A — 20% of QBI, capped at 20% of taxable income, with SSTB phase-out)
-  let qbiDeduction = 0;
-  if (inputs.includeQbiDeduction && taxableIncomeBeforeQbi > 0) {
-    const qbiBase = Math.max(
-      0,
-      netBusinessProfit - deductibleHalfSeTax - healthInsuranceDeduction - retirementContribution
-    );
-    let phaseFactor = 1;
-    if (taxableIncomeBeforeQbi > params.qbiPhaseoutStart) {
-      phaseFactor = Math.max(
-        0,
-        1 - (taxableIncomeBeforeQbi - params.qbiPhaseoutStart) / params.qbiPhaseoutWidth
-      );
-    }
-    const rawQbi = Math.min(qbiBase * 0.2, taxableIncomeBeforeQbi * 0.2);
-    qbiDeduction = rawQbi * phaseFactor;
-  }
-
-  const taxableIncome = Math.max(0, taxableIncomeBeforeQbi - qbiDeduction);
-
-  // 5. Federal Income Tax (Progressive Single Brackets)
-  const brackets: TaxBracketSlice[] = [];
-  let federalIncomeTax = 0;
-  let marginalRate = params.brackets[0].rate;
-  let prevCap = 0;
-
-  for (const b of params.brackets) {
-    if (taxableIncome <= prevCap) break;
-    const cap = b.upTo ?? Infinity;
-    const taxableInBracket = Math.min(taxableIncome, cap) - prevCap;
-    const tax = taxableInBracket * b.rate;
-    brackets.push({
-      rate: b.rate,
-      from: prevCap,
-      to: cap,
-      taxableInBracket,
-      tax,
-    });
-    federalIncomeTax += tax;
-    marginalRate = b.rate;
-    prevCap = cap;
-  }
-
-  // 6. Optional State Income Tax (flat effective % on taxable income)
-  const stateRate = Math.max(0, inputs.stateTaxRatePct) / 100;
-  const stateIncomeTax = taxableIncome * stateRate;
-
-  const totalTax = federalIncomeTax + selfEmploymentTax + stateIncomeTax;
   const totalDeductions =
     businessDeductions +
-    deductibleHalfSeTax +
-    healthInsuranceDeduction +
-    retirementContribution +
+    fed.halfSeTaxDeduction +
+    fed.seHealthInsuranceDeduction +
+    fed.seRetirementContribution +
     otherDeductions +
-    appliedPersonalDeduction +
-    qbiDeduction;
+    fed.deductionApplied +
+    fed.qbiDeduction;
 
   return {
     taxYear: inputs.taxYear,
     grossIncome,
     businessDeductions,
     netBusinessProfit,
-    seTaxableEarnings,
-    socialSecurityTax,
-    medicareTax,
-    additionalMedicareTax,
+    seTaxableEarnings: netBusinessProfit * SE_EARNINGS_FACTOR,
+    socialSecurityTax: fed.socialSecurityTax,
+    medicareTax: fed.medicareTax,
+    additionalMedicareTax: fed.additionalMedicareTax,
     selfEmploymentTax,
-    deductibleHalfSeTax,
-    healthInsuranceDeduction,
-    retirementContribution,
+    deductibleHalfSeTax: fed.halfSeTaxDeduction,
+    healthInsuranceDeduction: fed.seHealthInsuranceDeduction,
+    retirementContribution: fed.seRetirementContribution,
     otherDeductions,
-    agi,
-    standardDeduction,
-    appliedPersonalDeduction,
-    qbiDeduction,
+    agi: fed.agi,
+    standardDeduction: fed.standardDeduction,
+    appliedPersonalDeduction: fed.deductionApplied,
+    qbiDeduction: fed.qbiDeduction,
     totalDeductions,
-    taxableIncome,
+    taxableIncome: fed.taxableIncome,
     federalIncomeTax,
-    stateIncomeTax,
     totalTax,
     monthlySetAside: totalTax / 12,
     quarterlyEstimatedTax: totalTax / 4,
-    marginalRate,
+    marginalRate: fed.marginalRate,
     effectiveRateOnProfit: netBusinessProfit > 0 ? totalTax / netBusinessProfit : 0,
     effectiveRateOnGross: grossIncome > 0 ? totalTax / grossIncome : 0,
-    brackets,
+    brackets: fed.brackets
+      .filter((b) => b.taxableInBracket > 0)
+      .map((b) => ({
+        rate: b.rate,
+        from: b.min,
+        to: b.max,
+        taxableInBracket: b.taxableInBracket,
+        tax: b.taxInBracket,
+      })),
   };
 }

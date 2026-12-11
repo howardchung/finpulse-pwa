@@ -73,6 +73,7 @@ export const TaxEstimateView: React.FC<TaxEstimateViewProps> = ({
           <div className="kpi-value num">{formatCurrency(est.taxableIncome, true)}</div>
           <div className="kpi-meta num">
             AGI {formatCurrency(est.agi, true)} − {formatCurrency(est.deductionApplied, true)} deduction
+            {est.qbiDeduction > 0 ? ` − ${formatCurrency(est.qbiDeduction, true)} QBI` : ''}
           </div>
         </div>
 
@@ -263,6 +264,15 @@ export const TaxEstimateView: React.FC<TaxEstimateViewProps> = ({
               </div>
             </div>
 
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={cfg.includeQbiDeduction !== false}
+                onChange={(e) => onUpdateTaxConfig({ includeQbiDeduction: e.target.checked })}
+              />
+              Include 20% QBI deduction (Sec. 199A w/ SSTB phase-out)
+            </label>
+
             {cfg.deductionMode === 'itemized' && (
               <div className="form-grid">
                 <div className="field">
@@ -390,6 +400,12 @@ export const TaxEstimateView: React.FC<TaxEstimateViewProps> = ({
                   </td>
                   <td className="text-right num text-emerald">−{formatCurrency(est.deductionApplied)}</td>
                 </tr>
+                {est.qbiDeduction > 0 && (
+                  <tr>
+                    <td className="text-muted">QBI Deduction (20%, Sec. 199A)</td>
+                    <td className="text-right num text-emerald">−{formatCurrency(est.qbiDeduction)}</td>
+                  </tr>
+                )}
                 <tr>
                   <td><strong>Taxable Income</strong></td>
                   <td className="text-right num"><strong>{formatCurrency(est.taxableIncome)}</strong></td>
@@ -525,7 +541,7 @@ export const TaxEstimateView: React.FC<TaxEstimateViewProps> = ({
       <div className="banner banner-info" style={{ fontSize: 12 }}>
         <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <Info size={15} />
-          <strong>Planning Estimate Only:</strong> Uses {cfg.taxYear} IRS federal ordinary brackets, stacked 0%/15%/20% qualified dividend brackets, 3.8% Net Investment Income Tax (NIIT), standard/itemized deductions, and Schedule SE self-employment tax rules. State taxes and AMT are not modeled. Consult a CPA for filing advice.
+          <strong>Planning Estimate Only:</strong> Uses {cfg.taxYear} IRS federal ordinary brackets, stacked 0%/15%/20% qualified dividend brackets, 3.8% Net Investment Income Tax (NIIT), standard/itemized deductions, the 20% QBI deduction (Sec. 199A, simplified SSTB phase-out on net 1099 profit less pre-tax and ½ SE tax deductions), and Schedule SE self-employment tax rules. State taxes and AMT are not modeled. Consult a CPA for filing advice.
         </span>
       </div>
     </>

@@ -162,7 +162,10 @@ export interface TaxConfig {
   preTax401k: number;
   preTaxHsa: number;
   preTaxHealth: number;
+  seHealthInsuranceDeduction?: number; // SE-attributable health premiums (capped, reduces QBI base)
+  seRetirementContribution?: number; // SE-attributable retirement (Solo 401k/SEP; reduces QBI base)
   deductionMode: 'standard' | 'itemized';
+  includeQbiDeduction?: boolean; // Sec. 199A QBI deduction; optional for saved configs (<unset> = enabled)
   itemizedCharity: number;
   itemizedMortgageInterest: number;
   itemizedSalt: number;

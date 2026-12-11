@@ -1886,10 +1886,6 @@ input {
   background: #6c4a8e;
 }
 
-.tax-bar-state {
-  background: #c87d32;
-}
-
 .tax-bar-legend {
   display: flex;
   flex-wrap: wrap;

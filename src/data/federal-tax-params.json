@@ -1,13 +1,25 @@
 {
   "2025": {
     "standardDeduction": {
-      "single": 15000,
-      "mfj": 30000,
-      "mfs": 15000,
-      "hoh": 22500
+      "single": 15750,
+      "mfj": 31500,
+      "mfs": 15750,
+      "hoh": 23625
     },
     "ssWageBase": 176100,
     "saltCap": 10000,
+    "qbiPhaseoutStart": {
+      "single": 197300,
+      "mfj": 394600,
+      "mfs": 197300,
+      "hoh": 197300
+    },
+    "qbiPhaseoutWidth": {
+      "single": 50000,
+      "mfj": 100000,
+      "mfs": 50000,
+      "hoh": 50000
+    },
     "additionalMedicareThreshold": {
       "single": 200000,
       "mfj": 250000,
@@ -90,6 +102,18 @@
     },
     "ssWageBase": 184500,
     "saltCap": 40000,
+    "qbiPhaseoutStart": {
+      "single": 201750,
+      "mfj": 403500,
+      "mfs": 201750,
+      "hoh": 201750
+    },
+    "qbiPhaseoutWidth": {
+      "single": 75000,
+      "mfj": 150000,
+      "mfs": 75000,
+      "hoh": 75000
+    },
     "additionalMedicareThreshold": {
       "single": 200000,
       "mfj": 250000,
@@ -172,6 +196,18 @@
     },
     "ssWageBase": 192300,
     "saltCap": 40400,
+    "qbiPhaseoutStart": {
+      "single": 206800,
+      "mfj": 413600,
+      "mfs": 206800,
+      "hoh": 206800
+    },
+    "qbiPhaseoutWidth": {
+      "single": 75000,
+      "mfj": 150000,
+      "mfs": 75000,
+      "hoh": 75000
+    },
     "additionalMedicareThreshold": {
       "single": 200000,
       "mfj": 250000,
