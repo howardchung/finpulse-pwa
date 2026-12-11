@@ -19,13 +19,13 @@ import {
   triggerGitHubRefreshWorkflow,
 } from '../lib/githubClient';
 import { formatRelativeTime } from '../lib/format';
-import { exportStateAsJson } from '../lib/storage';
 
 interface SimpleFinModalProps {
   state: AppState;
   onClose: () => void;
   onPullFromGitHub: () => Promise<void>;
   onLoadDemo: () => void;
+  onOpenExport: () => void;
 }
 
 export const SimpleFinModal: React.FC<SimpleFinModalProps> = ({
@@ -33,6 +33,7 @@ export const SimpleFinModal: React.FC<SimpleFinModalProps> = ({
   onClose,
   onPullFromGitHub,
   onLoadDemo,
+  onOpenExport,
 }) => {
   const initial = loadGitHubConfig();
   const [repo, setRepo] = useState(initial.repo);
@@ -214,8 +215,14 @@ export const SimpleFinModal: React.FC<SimpleFinModalProps> = ({
             {' · '}Last synced: {formatRelativeTime(state.lastSyncedAt)}
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-sm" onClick={() => exportStateAsJson(state)}>
-              <Download size={13} /> Backup JSON
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={onOpenExport}
+              title="Export & Backup"
+              aria-label="Export & Backup"
+            >
+              <Download size={13} /> Export
             </button>
             {!state.demoMode && (
               <button

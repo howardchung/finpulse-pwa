@@ -413,6 +413,7 @@ body {
   color: var(--text);
   cursor: pointer;
   white-space: nowrap;
+  text-decoration: none;
   transition: all 0.15s;
 }
 
