@@ -461,8 +461,8 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                   </span>
                 </th>
                 <th>Merchant / Description</th>
-                <th>Account</th>
                 <th>Category</th>
+                <th>Account</th>
                 <th
                   className="text-right"
                   style={{ cursor: 'pointer', userSelect: 'none' }}
@@ -524,9 +524,6 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                         </div>
                         <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{tx.description}</div>
                       </td>
-                      <td style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
-                        {tx.accountName}
-                      </td>
                       <td>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                           <span
@@ -546,6 +543,9 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                             ))}
                           </select>
                         </div>
+                      </td>
+                      <td style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                        {tx.accountName}
                       </td>
                       <td
                         className={`text-right num ${tx.amount >= 0 ? 'text-emerald' : ''}`}
