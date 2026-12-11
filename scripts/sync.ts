@@ -140,6 +140,24 @@ export interface SimpleFinPayload {
   errlist?: Array<{ code?: string; msg?: string }>;
 }
 
+/** SimpleFIN caps a single /accounts request at a 90-day window. */
+export const SIMPLEFIN_MAX_LOOKBACK_DAYS = 90;
+
+// Stay a little under the cap: the request timestamps are floored, so an exact
+// 90-day window can round over the limit and make SimpleFIN reply with
+// "Requested date range exceeds limit of 90 days and was capped."
+const SIMPLEFIN_LOOKBACK_MARGIN_SECONDS = 3600;
+
+/**
+ * Computes the `start-date` (Unix seconds) for a SimpleFIN request while
+ * staying safely inside the API's 90-day limit.
+ */
+export function computeSimpleFinStartDate(daysBack: number, now = Date.now()): number {
+  const requestedSeconds = Math.max(0, daysBack) * 86400;
+  const maxSeconds = SIMPLEFIN_MAX_LOOKBACK_DAYS * 86400 - SIMPLEFIN_LOOKBACK_MARGIN_SECONDS;
+  return Math.floor(now / 1000) - Math.min(requestedSeconds, maxSeconds);
+}
+
 export interface PersistedAccount {
   id: string;
   name: string;
@@ -644,7 +662,7 @@ export async function runSimpleFinSyncOnSplitState(
     return { skipped: true, reason: 'Background sync is paused' };
   }
 
-  const startDate = Math.floor(Date.now() / 1000) - daysBack * 86400;
+  const startDate = computeSimpleFinStartDate(daysBack);
   const { url, headers } = buildRequest(accessUrl, { startDate, pending: true });
 
   const res = await fetchImpl(url, { method: 'GET', headers });
@@ -701,7 +719,7 @@ export async function runSimpleFinSyncOnState(
     return { skipped: true, reason: 'Background sync is paused' };
   }
 
-  const startDate = Math.floor(Date.now() / 1000) - daysBack * 86400;
+  const startDate = computeSimpleFinStartDate(daysBack);
   const { url, headers } = buildRequest(accessUrl, { startDate, pending: true });
 
   const res = await fetchImpl(url, { method: 'GET', headers });

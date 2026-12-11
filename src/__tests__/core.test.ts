@@ -29,6 +29,7 @@ import {
 } from '../lib/stateSplit';
 import {
   buildSimpleFinAccountsRequest,
+  computeSimpleFinStartDate,
   decodeSetupToken,
   mergeSimpleFinIntoSyncedState,
   runSimpleFinSyncOnState,
@@ -102,6 +103,20 @@ describe('SimpleFIN proxy helpers', () => {
     expect(req.headers.Authorization).toBe(
       `Basic ${Buffer.from('myuser:mypass').toString('base64')}`
     );
+  });
+
+  it('requests just under the SimpleFIN 90-day cap to avoid capping warnings', () => {
+    const now = Date.parse('2026-12-11T08:00:00Z');
+    const nowSeconds = Math.floor(now / 1000);
+
+    const defaultSpan = nowSeconds - computeSimpleFinStartDate(90, now);
+    expect(defaultSpan).toBeGreaterThan(89 * 86400);
+    expect(defaultSpan).toBeLessThan(90 * 86400);
+
+    // An over-limit configuration is clamped so SimpleFIN never replies with
+    // "Requested date range exceeds limit of 90 days and was capped."
+    const overLimitSpan = nowSeconds - computeSimpleFinStartDate(365, now);
+    expect(overLimitSpan).toBeLessThan(90 * 86400);
   });
 });
 
