@@ -1,3 +1,7 @@
+import type { NetWorthProjectionConfig } from './lib/projection';
+
+export type { NetWorthProjectionConfig };
+
 export interface SimpleFinOrg {
   domain?: string;
   'sfin-url'?: string;
@@ -218,6 +222,8 @@ export interface UserState {
   taxConfig: TaxConfig; // shared/global fallback (used by "All" and owners without their own config)
   taxConfigs?: Record<string, TaxConfig>; // owner -> tax config
   categoryBudgets?: Record<string, Record<string, number | null>>; // owner -> categoryId -> budget (null = explicitly cleared)
+  projectionConfig?: NetWorthProjectionConfig; // shared Future Net Worth assumptions (fallback)
+  projectionConfigs?: Record<string, NetWorthProjectionConfig>; // owner -> Future Net Worth assumptions
 }
 
 export interface AppState {
@@ -239,5 +245,7 @@ export interface AppState {
   taxConfig: TaxConfig; // shared/global fallback (used by "All" and owners without their own config)
   taxConfigs?: Record<string, TaxConfig>; // owner -> tax config
   categoryBudgets?: Record<string, Record<string, number | null>>; // owner -> categoryId -> budget (null = explicitly cleared)
+  projectionConfig?: NetWorthProjectionConfig; // shared Future Net Worth assumptions (fallback)
+  projectionConfigs?: Record<string, NetWorthProjectionConfig>; // owner -> Future Net Worth assumptions
   propertyValues?: Record<string, PropertyValuation>; // manual account id -> latest King County valuation
 }

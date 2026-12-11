@@ -109,6 +109,8 @@ export function extractUserState(state: AppState): UserState {
     taxConfig: { ...DEFAULT_TAX_CONFIG, ...(state.taxConfig || {}) },
     taxConfigs: state.taxConfigs || {},
     categoryBudgets: state.categoryBudgets || {},
+    projectionConfig: state.projectionConfig,
+    projectionConfigs: state.projectionConfigs || {},
   };
 }
 
@@ -212,6 +214,8 @@ export function composeAppState(
     taxConfig: { ...DEFAULT_TAX_CONFIG, ...(user.taxConfig || {}) },
     taxConfigs: user.taxConfigs || {},
     categoryBudgets: user.categoryBudgets || {},
+    projectionConfig: user.projectionConfig,
+    projectionConfigs: user.projectionConfigs || {},
     propertyValues: synced.propertyValues || {},
   };
 }
@@ -226,6 +230,18 @@ export function getOwnerTaxConfig(
 ): TaxConfig {
   if (owner === 'All') return state.taxConfig;
   return state.taxConfigs?.[owner] ?? state.taxConfig;
+}
+
+/**
+ * Resolves the Future Net Worth projection assumptions for a given owner,
+ * falling back to the shared config for "All" (or owners without their own).
+ */
+export function getOwnerProjectionConfig(
+  state: Pick<AppState, 'projectionConfig' | 'projectionConfigs'>,
+  owner: string
+): AppState['projectionConfig'] {
+  if (owner === 'All') return state.projectionConfig;
+  return state.projectionConfigs?.[owner] ?? state.projectionConfig;
 }
 
 /**

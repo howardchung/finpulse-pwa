@@ -222,6 +222,19 @@ export interface PersistedSyncedState {
   propertyValues?: Record<string, KingCountyPropertyResult>;
 }
 
+export interface PersistedProjectionConfig {
+  currentAge?: number;
+  retirementAge?: number;
+  socialSecurityStartAge?: number;
+  planToAge?: number;
+  annualIncome?: number;
+  annualExpenses?: number;
+  annualSocialSecurity?: number;
+  expectedReturnPct?: number;
+  inflationPct?: number;
+  [key: string]: unknown;
+}
+
 export interface PersistedUserState {
   version: number;
   revision?: number;
@@ -236,6 +249,8 @@ export interface PersistedUserState {
   taxConfig?: Record<string, unknown>;
   taxConfigs?: Record<string, Record<string, unknown>>;
   categoryBudgets?: Record<string, Record<string, number | null>>;
+  projectionConfig?: PersistedProjectionConfig;
+  projectionConfigs?: Record<string, PersistedProjectionConfig>;
 }
 
 export interface PersistedAppState {
@@ -254,6 +269,8 @@ export interface PersistedAppState {
   taxConfig: Record<string, unknown>;
   taxConfigs?: Record<string, Record<string, unknown>>;
   categoryBudgets?: Record<string, Record<string, number | null>>;
+  projectionConfig?: PersistedProjectionConfig;
+  projectionConfigs?: Record<string, PersistedProjectionConfig>;
   propertyValues?: Record<string, KingCountyPropertyResult>;
 }
 

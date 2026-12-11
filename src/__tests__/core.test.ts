@@ -25,6 +25,7 @@ import {
   composeAppState,
   extractSyncedState,
   extractUserState,
+  getOwnerProjectionConfig,
   getOwnerTaxConfig,
   replayCategorization,
 } from '../lib/stateSplit';
@@ -972,6 +973,37 @@ describe('Two-file split (synced.json + user.json)', () => {
     const composed = composeAppState(extractSyncedState(demo), user);
     expect(composed.taxConfigs?.Casey.filingStatus).toBe('single');
     expect(composed.categoryBudgets?.Casey.housing).toBe(1800);
+  });
+
+  it('round-trips Future Net Worth projection config through user.json per owner', () => {
+    const demo = createDemoState(new Date('2026-06-15T12:00:00Z'));
+    const shared = {
+      currentAge: 40,
+      retirementAge: 65,
+      socialSecurityStartAge: 67,
+      planToAge: 100,
+      annualIncome: 120000,
+      annualExpenses: 80000,
+      annualSocialSecurity: 36000,
+      expectedReturnPct: 7,
+      inflationPct: 3,
+    };
+    const casey = { ...shared, currentAge: 38, annualIncome: 60000, expectedReturnPct: 5 };
+
+    const user = extractUserState({ ...demo, projectionConfig: shared, projectionConfigs: { Casey: casey } });
+    expect(user.projectionConfig).toEqual(shared);
+    expect(user.projectionConfigs?.Casey).toEqual(casey);
+    // Projection config is user-authored: it must not leak into synced.json.
+    expect(extractSyncedState(demo)).not.toHaveProperty('projectionConfig');
+
+    const composed = composeAppState(extractSyncedState(demo), user);
+    expect(composed.projectionConfig).toEqual(shared);
+    expect(composed.projectionConfigs?.Casey).toEqual(casey);
+    expect(getOwnerProjectionConfig(composed, 'Casey')).toEqual(casey);
+    expect(getOwnerProjectionConfig(composed, 'Howard')).toEqual(shared);
+    expect(getOwnerProjectionConfig(composed, 'All')).toEqual(shared);
+    expect(getOwnerProjectionConfig({ projectionConfig: shared }, 'Alex')).toEqual(shared);
+    expect(getOwnerProjectionConfig({}, 'Howard')).toBeUndefined();
   });
 
   it('replayCategorization clears manualCategory when an override is removed', () => {

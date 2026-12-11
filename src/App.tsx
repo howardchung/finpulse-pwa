@@ -5,6 +5,7 @@ import {
   LayoutDashboard,
   PieChart,
   Receipt,
+  Rocket,
   Settings2,
   Tags,
   TrendingUp,
@@ -29,7 +30,8 @@ import {
 } from './lib/storage';
 import { createDemoState } from './lib/demoData';
 import { hydrateGitHubConfigFromLocation } from './lib/githubClient';
-import { extractCategoryOverrides, replayCategorization, applyOwnerCategoryBudgets, getOwnerTaxConfig } from './lib/stateSplit';
+import { extractCategoryOverrides, replayCategorization, applyOwnerCategoryBudgets, getOwnerTaxConfig, getOwnerProjectionConfig } from './lib/stateSplit';
+import type { NetWorthProjectionConfig } from './lib/projection';
 import { formatRelativeTime } from './lib/format';
 import { DashboardView } from './components/DashboardView';
 import { TransactionsView } from './components/TransactionsView';
@@ -38,6 +40,7 @@ import { CashFlowView } from './components/CashFlowView';
 import { BreakdownView } from './components/BreakdownView';
 import { TaxEstimateView } from './components/TaxEstimateView';
 import { CategoriesView } from './components/CategoriesView';
+import { FutureNetWorthView } from './components/FutureNetWorthView';
 import { SimpleFinModal } from './components/SimpleFinModal';
 import { ExportModal } from './components/ExportModal';
 import { CaseysBudgetView } from './caseys-budget/CaseysBudgetView';
@@ -50,6 +53,7 @@ type TabKey =
   | 'breakdown'
   | 'tax'
   | 'categories'
+  | 'future-net-worth'
   | 'caseys-budget';
 
 const NAV_ITEMS: Array<{ key: TabKey; label: string; shortLabel: string; icon: React.FC<{ size?: number }> }> = [
@@ -60,6 +64,7 @@ const NAV_ITEMS: Array<{ key: TabKey; label: string; shortLabel: string; icon: R
   { key: 'breakdown', label: 'Category & Merchant', shortLabel: 'Split', icon: PieChart },
   { key: 'tax', label: 'Federal Tax Est.', shortLabel: 'Taxes', icon: Landmark },
   { key: 'categories', label: 'Categories & Rules', shortLabel: 'Rules', icon: Tags },
+  { key: 'future-net-worth', label: 'Future Net Worth', shortLabel: 'Future', icon: Rocket },
 ];
 
 const VALID_TABS = new Set<TabKey>([...NAV_ITEMS.map((n) => n.key), 'caseys-budget']);
@@ -469,6 +474,7 @@ export const App: React.FC = () => {
           : state.snapshots.filter((s) => s.owner === selectedOwner),
       categories: applyOwnerCategoryBudgets(state.categories, state.categoryBudgets, selectedOwner),
       taxConfig: getOwnerTaxConfig(state, selectedOwner),
+      projectionConfig: getOwnerProjectionConfig(state, selectedOwner),
     };
   }, [state, selectedOwner]);
 
@@ -518,6 +524,25 @@ export const App: React.FC = () => {
         (a, b) => a.date.localeCompare(b.date) || (a.owner ?? '').localeCompare(b.owner ?? '')
       );
       return { ...prev, snapshots: next };
+    });
+  };
+
+  const handleUpdateProjectionConfig = (patch: Partial<NetWorthProjectionConfig>) => {
+    setState((prev) => {
+      if (selectedOwner === 'All') {
+        return {
+          ...prev,
+          projectionConfig: { ...(prev.projectionConfig ?? {}), ...patch } as NetWorthProjectionConfig,
+        };
+      }
+      const current = prev.projectionConfigs?.[selectedOwner] ?? prev.projectionConfig;
+      return {
+        ...prev,
+        projectionConfigs: {
+          ...(prev.projectionConfigs || {}),
+          [selectedOwner]: { ...(current ?? {}), ...patch } as NetWorthProjectionConfig,
+        },
+      };
     });
   };
 
@@ -817,6 +842,13 @@ export const App: React.FC = () => {
               onAddRule={handleAddRule}
               onDeleteRule={handleDeleteRule}
               onRerunAutoCategorize={handleRerunAutoCategorize}
+            />
+          )}
+          {tab === 'future-net-worth' && (
+            <FutureNetWorthView
+              state={scopedState}
+              selectedOwner={selectedOwner}
+              onUpdateProjectionConfig={handleUpdateProjectionConfig}
             />
           )}
         </main>
