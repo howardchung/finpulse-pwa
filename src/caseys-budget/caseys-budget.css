@@ -1699,6 +1699,25 @@ input {
   gap: 7px;
 }
 
+.reward-band-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.reward-band-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--forest);
+  padding: 4px 2px 0;
+}
+
 .reward-tier-row {
   display: flex;
   align-items: center;

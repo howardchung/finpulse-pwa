@@ -19,7 +19,7 @@ import {
   filterTransactionsByTimeframe,
   type TimeframeKey,
 } from '../lib/analytics';
-import { formatCurrency, formatPercent, formatSignedCurrency } from '../lib/format';
+import { formatCurrency, formatSignedCurrency } from '../lib/format';
 
 interface BreakdownViewProps {
   state: AppState;
@@ -31,7 +31,6 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
   onCategorizeTransaction,
 }) => {
   const [groupBy, setGroupBy] = useState<'category' | 'merchant'>('category');
-  const [flowMode, setFlowMode] = useState<'expense' | 'income'>('expense');
   const [timeframe, setTimeframe] = useState<TimeframeKey>('this_month');
   const [drilldownSort, setDrilldownSort] = useState<
     'date_desc' | 'date_asc' | 'amount_abs_desc' | 'amount_asc' | 'amount_desc'
@@ -56,13 +55,13 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
   }, [selectedDrilldown, state.transactions]);
 
   const categoryRows = useMemo(
-    () => aggregateByCategory(filteredTxs, state.categories, flowMode),
-    [filteredTxs, state.categories, flowMode]
+    () => aggregateByCategory(filteredTxs, state.categories, 'expense'),
+    [filteredTxs, state.categories]
   );
 
   const merchantRows = useMemo(
-    () => aggregateByMerchant(filteredTxs, state.categories, flowMode),
-    [filteredTxs, state.categories, flowMode]
+    () => aggregateByMerchant(filteredTxs, state.categories, 'expense'),
+    [filteredTxs, state.categories]
   );
 
   const grandTotal = useMemo(
@@ -97,8 +96,7 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
         <div className="card-header">
           <div>
             <h3 className="card-title">
-              {flowMode === 'expense' ? 'Spending' : 'Income'} Aggregation —{' '}
-              {groupBy === 'category' ? 'By Category' : 'By Merchant'}
+              Spending Aggregation — {groupBy === 'category' ? 'By Category' : 'By Merchant'}
             </h3>
             <p className="card-subtitle num">
               Total: <strong>{formatCurrency(grandTotal)}</strong> across{' '}
@@ -125,27 +123,6 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
                 }}
               >
                 By Merchant
-              </button>
-            </div>
-
-            <div className="segmented">
-              <button
-                className={flowMode === 'expense' ? 'active' : ''}
-                onClick={() => {
-                  setFlowMode('expense');
-                  setSelectedDrilldown(null);
-                }}
-              >
-                Expenses
-              </button>
-              <button
-                className={flowMode === 'income' ? 'active' : ''}
-                onClick={() => {
-                  setFlowMode('income');
-                  setSelectedDrilldown(null);
-                }}
-              >
-                Income
               </button>
             </div>
 
@@ -240,7 +217,6 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
                   <th>{groupBy === 'category' ? 'Category' : 'Merchant'}</th>
                   <th className="text-right">Txns</th>
                   <th className="text-right">Total</th>
-                  <th className="text-right">Share</th>
                 </tr>
               </thead>
               <tbody>
@@ -287,7 +263,6 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
                           <td className="text-right num" style={{ fontWeight: 700 }}>
                             {formatCurrency(row.total)}
                           </td>
-                          <td className="text-right num">{formatPercent(row.percentOfTotal)}</td>
                         </tr>
                       );
                     })
@@ -316,7 +291,6 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
                         <td className="text-right num" style={{ fontWeight: 700 }}>
                           {formatCurrency(row.total)}
                         </td>
-                        <td className="text-right num">{formatPercent(row.percentOfTotal)}</td>
                       </tr>
                     ))}
               </tbody>

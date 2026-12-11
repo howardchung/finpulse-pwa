@@ -355,7 +355,7 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
           <div>
             <h3 className="card-title">Net Worth Over Time</h3>
             <p className="card-subtitle">
-              Tracks assets, liabilities, and net worth across synced snapshots & transaction history
+              Tracks assets across synced snapshots & transaction history
             </p>
           </div>
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -433,10 +433,6 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
           <ResponsiveContainer>
             <AreaChart data={series}>
               <defs>
-                <linearGradient id="nwMain" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#4f46e5" stopOpacity={0.25} />
-                  <stop offset="95%" stopColor="#4f46e5" stopOpacity={0} />
-                </linearGradient>
                 <linearGradient id="assetsGrad" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="5%" stopColor="#10b981" stopOpacity={0.14} />
                   <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
@@ -454,7 +450,6 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
                 width={58}
               />
               <Tooltip formatter={(val) => formatCurrency(Number(val))} />
-              <Legend />
               <Area
                 type="monotone"
                 dataKey="assets"
@@ -462,22 +457,6 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
                 stroke="#10b981"
                 strokeWidth={2}
                 fill="url(#assetsGrad)"
-              />
-              <Area
-                type="monotone"
-                dataKey="netWorth"
-                name="Net Worth"
-                stroke="#4f46e5"
-                strokeWidth={2.5}
-                fill="url(#nwMain)"
-              />
-              <Area
-                type="monotone"
-                dataKey="liabilities"
-                name="Liabilities"
-                stroke="#ef4444"
-                strokeWidth={2}
-                fill="none"
               />
             </AreaChart>
           </ResponsiveContainer>
