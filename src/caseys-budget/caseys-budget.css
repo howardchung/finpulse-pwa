@@ -1696,6 +1696,16 @@ input {
 }
 
 /* Current saved amount indicator on the bar */
+/* End labels for the reward-value scale */
+.reward-bar-scale {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-faint);
+  margin-top: 4px;
+}
+
 .reward-current-marker {
   position: absolute;
   top: 50%;
@@ -1787,6 +1797,34 @@ input {
   min-width: 0;
 }
 
+.reward-row-thumb-wrap {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.reward-row-thumb-placeholder {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--personal-fg);
+  background: var(--personal-bg);
+}
+
+.reward-row-thumb {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 .reward-row-icon {
   color: var(--text-faint);
   display: grid;
@@ -1824,17 +1862,6 @@ input {
 .reward-row-meta {
   font-size: 0.74rem;
   color: var(--text-muted);
-  overflow-wrap: anywhere;
-}
-
-.reward-row-meta-link {
-  color: inherit;
-  text-decoration: none;
-}
-
-.reward-row-meta-link:hover {
-  color: var(--forest);
-  text-decoration: underline;
 }
 
 .reward-row-right {

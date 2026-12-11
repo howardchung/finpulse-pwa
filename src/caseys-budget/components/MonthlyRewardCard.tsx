@@ -11,6 +11,7 @@ import {
 import { formatCurrency } from '../lib/sheet';
 import {
   buildRewards,
+  priceForSurplus,
   WISHLIST_REPO_URL,
   type WishlistItem,
 } from '../lib/wishlist';
@@ -41,40 +42,40 @@ export function MonthlyRewardCard({
   const featured = progress.earnedReward ?? progress.nextReward;
   const isUnlocked = progress.earnedReward !== null;
 
-  // The progress bar spans the full reward ladder, from the base target to
-  // the most expensive group's unlock balance, with one marker per price
-  // group at its unlock balance. Fill is how far the current balance has
-  // travelled along that span (0% below the base target, 100% at the top),
-  // and a separate indicator marks the amount currently saved above the
-  // base target.
-  const barStart = progress.baseTarget;
-  const barEnd = Math.max(barStart, ...progress.groups.map((g) => g.requiredBalance));
-  const barSpan = barEnd - barStart;
-  const markerPct = (requiredBalance: number): number =>
-    barSpan > 0 ? Math.min(100, Math.max(0, ((requiredBalance - barStart) / barSpan) * 100)) : 0;
-  const barPct =
-    currentBalance === null
-      ? 0
-      : barSpan > 0
-        ? Math.min(100, Math.max(0, Math.round(((currentBalance - barStart) / barSpan) * 100)))
-        : currentBalance >= barEnd
-          ? 100
-          : 0;
-
-  const groupLabel = (price: number | null): string =>
-    price !== null ? `${formatCurrency(price)} value` : 'Price TBD';
+  // The progress bar is scaled by reward value, from $0 to the most
+  // expensive group's price, with one marker per price group at its value.
+  // (On a balance scale the exponential cushions would bunch nearly every
+  // group into the first few percent.) The fill reaches the reward value
+  // the current cushion above the base target affords — the inverse of the
+  // unlock formula — so it passes a group's marker exactly when that group
+  // unlocks. A separate indicator marks the amount currently saved above
+  // the base target.
+  const barMaxPrice = Math.max(0, ...progress.groups.map((g) => g.thresholdPrice));
+  const markerPct = (thresholdPrice: number): number =>
+    barMaxPrice > 0 ? Math.min(100, Math.max(0, (thresholdPrice / barMaxPrice) * 100)) : 0;
   const savedAmount =
-    currentBalance !== null ? Math.max(0, currentBalance - barStart) : null;
+    currentBalance !== null ? Math.max(0, currentBalance - progress.baseTarget) : null;
+  const barPct =
+    currentBalance === null || barMaxPrice <= 0
+      ? 0
+      : Math.min(
+          100,
+          Math.max(0, Math.round((priceForSurplus(currentBalance - progress.baseTarget) / barMaxPrice) * 100))
+        );
   // Keep the saved-amount label on the bar at the edges instead of spilling
   // outside the card; the indicator line itself stays at the exact position.
   const currentLabelPct = Math.min(94, Math.max(6, barPct));
+
+  const groupLabel = (price: number | null): string =>
+    price !== null ? `${formatCurrency(price)} value` : 'Price TBD';
   const currentTitle =
     currentBalance !== null
       ? `Saved ${formatCurrency(savedAmount ?? 0)} above base target · Business Checking ${formatCurrency(currentBalance)}`
       : '';
 
   const rewardBar = (
-    <div className="progress-track reward-progress-track">
+    <>
+      <div className="progress-track reward-progress-track">
       <div className="progress-fill" style={{ width: `${barPct}%` }} />
       {currentBalance !== null && savedAmount !== null && (
         <>
@@ -108,7 +109,7 @@ export function MonthlyRewardCard({
                   ? 'reward-marker reward-marker-unlocked'
                   : 'reward-marker'
             }
-            style={{ left: `${markerPct(group.requiredBalance)}%` }}
+            style={{ left: `${markerPct(group.thresholdPrice)}%` }}
             title={`${groupLabel(group.price)} · Unlocks at ${formatCurrency(
               group.requiredBalance
             )} · ${group.rewards.map((r) => r.item.title).join(', ')}`}
@@ -116,7 +117,12 @@ export function MonthlyRewardCard({
           />
         );
       })}
-    </div>
+      </div>
+      <div className="reward-bar-scale" aria-hidden="true">
+        <span>$0 value</span>
+        <span>{formatCurrency(barMaxPrice)} value</span>
+      </div>
+    </>
   );
 
   return (
@@ -275,58 +281,69 @@ export function MonthlyRewardCard({
                 aria-expanded={showAllRewards}
               >
                 <span>
-                  {showAllRewards ? 'Hide' : 'View'} all {progress.groups.length} reward group
-                  {progress.groups.length === 1 ? '' : 's'}
+                  {showAllRewards ? 'Hide' : 'View'} all {progress.rewards.length} rewards
                 </span>
                 {showAllRewards ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
               </button>
 
               {showAllRewards && (
                 <div className="reward-list">
-                  {progress.groups.map((group) => {
-                    const isCurrentEarned =
-                      progress.earnedReward !== null &&
-                      group.rewards.some((r) => r.item.id === progress.earnedReward?.item.id);
+                  {progress.rewards.map((reward) => {
+                    const isCurrentEarned = progress.earnedReward?.item.id === reward.item.id;
                     return (
                       <div
-                        key={group.price !== null ? `g-${group.price}` : 'g-unpriced'}
+                        key={reward.item.id}
                         className={
                           isCurrentEarned
                             ? 'reward-row reward-row-active'
-                            : group.unlocked
+                            : reward.unlocked
                               ? 'reward-row reward-row-unlocked'
                               : 'reward-row'
                         }
                       >
                         <div className="reward-row-left">
+                          <span className="reward-row-thumb-wrap" aria-hidden="true">
+                            <span className="reward-row-thumb-placeholder">
+                              <Gift size={18} />
+                            </span>
+                            {reward.imageUrl && (
+                              <img
+                                src={reward.imageUrl}
+                                alt=""
+                                className="reward-row-thumb"
+                                loading="lazy"
+                                onError={(e) => {
+                                  const img = e.currentTarget;
+                                  const fallback = reward.item.originalImageUrl;
+                                  if (fallback && img.src !== fallback) {
+                                    img.src = fallback;
+                                  } else {
+                                    img.style.display = 'none';
+                                  }
+                                }}
+                              />
+                            )}
+                          </span>
                           <span className="reward-row-icon" aria-hidden="true">
-                            {group.unlocked ? (
+                            {reward.unlocked ? (
                               <CheckCircle2 size={16} />
                             ) : (
                               <Lock size={15} />
                             )}
                           </span>
                           <div className="reward-row-info">
-                            <span className="reward-row-name">
-                              {groupLabel(group.price)}
-                              {group.rewards.length > 1
-                                ? ` (${group.rewards.length} rewards)`
-                                : ''}
-                            </span>
+                            <a
+                              href={reward.item.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="reward-row-name"
+                            >
+                              {reward.item.title}
+                            </a>
                             <span className="reward-row-meta">
-                              {group.rewards.map((reward, idx) => (
-                                <span key={reward.item.id}>
-                                  <a
-                                    href={reward.item.url}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="reward-row-meta-link"
-                                  >
-                                    {reward.item.title}
-                                  </a>
-                                  {idx < group.rewards.length - 1 ? ', ' : ''}
-                                </span>
-                              ))}
+                              {reward.item.price !== null
+                                ? `${formatCurrency(reward.item.price)} value`
+                                : 'Price TBD'}
                             </span>
                           </div>
                         </div>
@@ -334,15 +351,15 @@ export function MonthlyRewardCard({
                         <div className="reward-row-right">
                           <span
                             className="reward-row-balance"
-                            title="Target balance to unlock this group"
+                            title="Target balance to unlock this reward"
                           >
-                            {formatCurrency(group.requiredBalance)}
+                            {formatCurrency(reward.requiredBalance)}
                           </span>
                           <span className="reward-row-status">
-                            {group.unlocked
+                            {reward.unlocked
                               ? 'Unlocked'
                               : currentBalance !== null
-                                ? `${formatCurrency(group.amountToGo)} to go`
+                                ? `${formatCurrency(reward.amountToGo)} to go`
                                 : 'Target'}
                           </span>
                         </div>

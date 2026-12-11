@@ -16,18 +16,29 @@ const WISHLIST_CACHE_KEY = 'caseys-budget-wishlist-cache-v1';
 // (and, since targets grow with price, every cheaper group too); at month
 // end any single reward from the unlocked groups may be chosen.
 const REWARD_EXPONENTIAL_BASE = 3;
-const REWARD_SURPLUS_FACTOR = 200;
+const REWARD_SURPLUS_FACTOR = 175;
 const REWARD_PRICE_EXPONENT_INTERVAL = 100;
 // Unpriced items are treated as costing this much for threshold purposes.
 const UNPRICED_REFERENCE_PRICE = 400;
 
 // Surplus above the base target required to unlock a reward (group) priced
-// `price`: exponential in price, 200 * (3 ** (price / 100) - 1) — e.g. a
-// $100 reward needs $400 of cushion, $200 needs $1,600, $300 needs $5,200.
+// `price`: exponential in price, 175 * (3 ** (price / 100) - 1) — e.g. a
+// $100 reward needs $350 of cushion, $200 needs $1,400, $300 needs $4,550.
 // Invalid or non-positive prices need no cushion.
 export function surplusForPrice(price: number): number {
   if (!Number.isFinite(price) || price <= 0) return 0;
   return REWARD_SURPLUS_FACTOR * (REWARD_EXPONENTIAL_BASE ** (price / REWARD_PRICE_EXPONENT_INTERVAL) - 1);
+}
+
+// Inverse of surplusForPrice: the reward price a given cushion above the
+// base target affords. Used to position the current balance on the reward
+// bar's value scale.
+export function priceForSurplus(surplus: number): number {
+  if (Number.isNaN(surplus) || surplus <= 0) return 0;
+  return (
+    REWARD_PRICE_EXPONENT_INTERVAL *
+    (Math.log(surplus / REWARD_SURPLUS_FACTOR + 1) / Math.log(REWARD_EXPONENTIAL_BASE))
+  );
 }
 
 export interface WishlistItem {
@@ -69,6 +80,9 @@ export interface Reward {
 // and use UNPRICED_REFERENCE_PRICE for their target.
 export interface RewardGroup {
   price: number | null;
+  // Price used for this group's target and bar position (the reference
+  // price for unpriced groups).
+  thresholdPrice: number;
   rewards: Reward[];
   requiredSurplus: number;
   requiredBalance: number;
@@ -84,6 +98,8 @@ export interface RewardProgress {
   // All eligible rewards, sorted ascending by price (unpriced items last).
   rewards: Reward[];
   // Rewards grouped by identical price value, ascending (unpriced last).
+  // Used for the progress bar's per-group indicators; the reward table
+  // lists individual rewards.
   groups: RewardGroup[];
   // Featured representative among unlocked rewards: the most expensive
   // unlocked reward (last in price order). Any unlocked reward may
@@ -180,6 +196,7 @@ export function buildRewards(
     } else {
       groups.push({
         price,
+        thresholdPrice: price ?? UNPRICED_REFERENCE_PRICE,
         rewards: [reward],
         requiredSurplus: reward.requiredSurplus,
         requiredBalance: reward.requiredBalance,
