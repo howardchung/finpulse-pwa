@@ -159,6 +159,39 @@ describe('Merchant normalization & categorization', () => {
     );
     expect(cat).toBe('business_exp');
   });
+
+  it('prioritizes user rules over the Stripe special case', () => {
+    const customRules = [
+      {
+        id: 'u1',
+        pattern: 'stripe integrate',
+        categoryId: 'freelance',
+        matchField: 'any' as const,
+      },
+    ];
+    const cat = matchCategory(
+      {
+        description: 'ORIG CO NAME:Stripe Integrate CO ENTRY DESCR:TRANSFER SEC:CCD',
+        payee: 'Stripe',
+        merchant: 'Stripe',
+        amount: 232.14,
+      },
+      customRules
+    );
+    expect(cat).toBe('freelance');
+  });
+
+  it('keeps Stripe/Payment specials when no user rule matches', () => {
+    expect(
+      matchCategory(
+        { description: 'STRIPE PAYOUT', payee: 'Stripe', merchant: 'Stripe', amount: 100 },
+        []
+      )
+    ).toBe('other_income');
+    expect(
+      matchCategory({ description: 'Payment', payee: '', merchant: 'Payment', amount: -100 }, [])
+    ).toBe('transfer');
+  });
 });
 
 describe('Analytics & Net Worth', () => {

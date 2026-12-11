@@ -117,7 +117,19 @@ export function matchCategory(
   const merchant = norm(tx.merchant || '');
   const combined = `${desc} ${payee} ${merchant}`;
 
-  const allRules = [...rules, ...DEFAULT_RULES];
+  const matchesRule = (rule: CategoryRule): boolean => {
+    const pat = rule.pattern.trim().toLowerCase();
+    if (!pat) return false;
+    if (rule.matchField === 'merchant') return merchant.includes(pat);
+    if (rule.matchField === 'description') return desc.includes(pat);
+    return combined.includes(pat);
+  };
+
+  // User rules take priority over the hardcoded specials below, matching the
+  // server-side matcher (matchCategoryServer in scripts/sync.ts).
+  for (const rule of rules) {
+    if (matchesRule(rule)) return rule.categoryId;
+  }
 
   // Exact "Payment" credit card / loan payment descriptions are transfers, not income
   if (desc.trim() === 'payment' || merchant.trim() === 'payment') {
@@ -129,18 +141,8 @@ export function matchCategory(
     return 'other_income';
   }
 
-  for (const rule of allRules) {
-    const pat = rule.pattern.trim().toLowerCase();
-    if (!pat) continue;
-    if (rule.matchField === 'merchant' && merchant.includes(pat)) {
-      return rule.categoryId;
-    }
-    if (rule.matchField === 'description' && desc.includes(pat)) {
-      return rule.categoryId;
-    }
-    if (rule.matchField === 'any' && combined.includes(pat)) {
-      return rule.categoryId;
-    }
+  for (const rule of DEFAULT_RULES) {
+    if (matchesRule(rule)) return rule.categoryId;
   }
 
   return tx.amount > 0 ? 'other_income' : 'uncategorized';
