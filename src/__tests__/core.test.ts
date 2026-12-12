@@ -128,13 +128,19 @@ describe('SimpleFIN proxy helpers', () => {
     const nowSeconds = Math.floor(now / 1000);
 
     const defaultSpan = nowSeconds - computeSimpleFinStartDate(90, now);
-    expect(defaultSpan).toBeGreaterThan(89 * 86400);
-    expect(defaultSpan).toBeLessThan(90 * 86400);
+    // Start is aligned to UTC midnight 88 days ago (now is 08:00Z), so the
+    // span is 88d8h: safely under 90 days even if SimpleFIN floors the
+    // start-date to a calendar day in any timezone.
+    expect(defaultSpan).toBeGreaterThan(88 * 86400);
+    expect(defaultSpan).toBeLessThan(89 * 86400);
+    expect(computeSimpleFinStartDate(90, now)).toBe(
+      Math.floor(Date.parse('2026-12-11T00:00:00Z') / 1000) - 88 * 86400
+    );
 
     // An over-limit configuration is clamped so SimpleFIN never replies with
     // "Requested date range exceeds limit of 90 days and was capped."
     const overLimitSpan = nowSeconds - computeSimpleFinStartDate(365, now);
-    expect(overLimitSpan).toBeLessThan(90 * 86400);
+    expect(overLimitSpan).toBeLessThan(89 * 86400);
   });
 });
 
