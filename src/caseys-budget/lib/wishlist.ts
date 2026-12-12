@@ -30,17 +30,6 @@ export function surplusForPrice(price: number): number {
   return REWARD_SURPLUS_FACTOR * (REWARD_EXPONENTIAL_BASE ** (price / REWARD_PRICE_EXPONENT_INTERVAL) - 1);
 }
 
-// Inverse of surplusForPrice: the reward price a given cushion above the
-// base target affords. Used to position the reward bar fill on its
-// reward-value scale.
-export function priceForSurplus(surplus: number): number {
-  if (Number.isNaN(surplus) || surplus <= 0) return 0;
-  return (
-    REWARD_PRICE_EXPONENT_INTERVAL *
-    (Math.log(surplus / REWARD_SURPLUS_FACTOR + 1) / Math.log(REWARD_EXPONENTIAL_BASE))
-  );
-}
-
 export interface WishlistItem {
   id: string;
   url: string;
@@ -80,9 +69,6 @@ export interface Reward {
 // and use UNPRICED_REFERENCE_PRICE for their target.
 export interface RewardGroup {
   price: number | null;
-  // Price used for this group's target and bar position (the reference
-  // price for unpriced groups).
-  thresholdPrice: number;
   rewards: Reward[];
   requiredSurplus: number;
   requiredBalance: number;
@@ -196,7 +182,6 @@ export function buildRewards(
     } else {
       groups.push({
         price,
-        thresholdPrice: price ?? UNPRICED_REFERENCE_PRICE,
         rewards: [reward],
         requiredSurplus: reward.requiredSurplus,
         requiredBalance: reward.requiredBalance,

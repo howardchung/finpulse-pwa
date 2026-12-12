@@ -1687,13 +1687,13 @@ input {
   color: var(--forest);
 }
 
-/* One marker per price group, positioned at its value on the bar */
+/* One marker per price group, positioned at its target balance on the bar */
 .reward-progress-track {
   position: relative;
   overflow: visible;
 }
 
-/* End labels for the reward-value scale */
+/* End labels for the balance scale */
 .reward-bar-scale {
   display: flex;
   justify-content: space-between;
