@@ -256,7 +256,7 @@ export const FutureNetWorthView: React.FC<FutureNetWorthViewProps> = ({
           <div>
             <h3 className="card-title">Balance by Year</h3>
             <p className="card-subtitle">
-              Projected net worth balance for each year — nominal and in today's dollars
+              Projected net worth balance on Jan 1 of each year — nominal and in today's dollars
             </p>
           </div>
         </div>
@@ -344,7 +344,7 @@ export const FutureNetWorthView: React.FC<FutureNetWorthViewProps> = ({
             <li>Income stops at retirement age; Social Security starts at the Social Security start age (the gap between them is funded by the portfolio).</li>
             <li>Income before retirement, expenses at every age, and Social Security all rise with inflation.</li>
             <li>Investment growth is nominal; the green series deflates by cumulative inflation to show today's purchasing power.</li>
-            <li>Each year's cash flow is added after that year's growth (end-of-year saving).</li>
+            <li>Balances are shown on Jan 1. Each row's cash flow is the year just completed, added after that year's growth (end-of-year saving).</li>
             <li>Taxes, contribution limits, and changes in saving behavior are not modeled.</li>
           </ul>
         </div>

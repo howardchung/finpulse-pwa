@@ -23,6 +23,9 @@ describe('future net worth projection', () => {
     const projection = projectNetWorth(baseInputs, 2026);
 
     expect(projection.points.map((p) => p.age)).toEqual([30, 31, 32, 33, 34, 35]);
+    // Points are Jan 1 balances: starting balance lands on Jan 1, 2027.
+    expect(projection.points.map((p) => p.year)).toEqual([2027, 2028, 2029, 2030, 2031, 2032]);
+    expect(projection.points[0].netWorth).toBe(100000);
     // Age 31 (working): 100k * 1.10 + (50k - 20k) = 140k
     expect(projection.points[1].netWorth).toBe(140000);
     expect(projection.points[1].income).toBe(50000);
@@ -34,7 +37,7 @@ describe('future net worth projection', () => {
     expect(projection.atRetirement?.age).toBe(32);
     expect(projection.atRetirement?.netWorth).toBe(134000);
     expect(projection.final.age).toBe(35);
-    expect(projection.final.year).toBe(2031);
+    expect(projection.final.year).toBe(2032);
     expect(projection.final.netWorth).toBe(112154);
     // Zero inflation: nominal and today's dollars agree.
     expect(projection.final.netWorthReal).toBe(112154);
@@ -156,16 +159,17 @@ describe('future net worth projection', () => {
     const in2026 = projectNetWorth(baseInputs, 2026);
     const in2027 = projectNetWorth(baseInputs, 2027);
 
-    expect(in2026.points[0]).toMatchObject({ age: 30, year: 2026 });
+    // First point is the Jan 1 balance next year at today's balance.
+    expect(in2026.points[0]).toMatchObject({ age: 30, year: 2027 });
     // One year later the same birthYear starts one age older...
-    expect(in2027.points[0]).toMatchObject({ age: 31, year: 2027 });
-    // ...but each birthday still lands in the same calendar year.
-    expect(in2027.atRetirement).toMatchObject({ age: 32, year: 2028 });
-    expect(in2027.final).toMatchObject({ age: 35, year: 2031 });
+    expect(in2027.points[0]).toMatchObject({ age: 31, year: 2028 });
+    // ...but each Jan 1 balance lands in the same calendar year.
+    expect(in2027.atRetirement).toMatchObject({ age: 32, year: 2029 });
+    expect(in2027.final).toMatchObject({ age: 35, year: 2032 });
 
     // A non-finite birth year falls back to age 40 in the reference year.
     const fallback = projectNetWorth({ ...baseInputs, birthYear: Number.NaN }, 2026);
-    expect(fallback.points[0]).toMatchObject({ age: 40, year: 2026 });
+    expect(fallback.points[0]).toMatchObject({ age: 40, year: 2027 });
   });
 
   it('clamps invalid horizons and non-finite inputs instead of producing NaN', () => {

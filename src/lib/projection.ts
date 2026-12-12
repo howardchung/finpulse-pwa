@@ -2,10 +2,14 @@
  * Deterministic future net worth projection.
  *
  * Model (annual steps, all money inputs in today's dollars):
- * - The starting point is the current net worth.
- * - Each year, the prior balance grows at `expectedReturnPct`, then the
- *   year's cash flow is added (end-of-year convention, so a year's saving
- *   earns no growth until the following year).
+ * - Points are balances on Jan 1 of their year. The first point is
+ *   Jan 1 of next year at the current net worth (today is treated as
+ *   year-end, so the days until Jan 1 are ignored).
+ * - Each step into a Jan 1 point applies one year of growth at
+ *   `expectedReturnPct` to the prior balance, then adds the just-completed
+ *   year's cash flow (end-of-year saving, so a year's saving earns no
+ *   growth until the following year). The income/Social Security/expense
+ *   columns on a point are that just-completed year's amounts.
  * - Before retirement age the household earns `annualIncome`; income
  *   stops at retirement age, while `annualSocialSecurity` starts at
  *   `socialSecurityStartAge` (which may be later, creating a gap years
@@ -49,9 +53,11 @@ export interface NetWorthProjectionInputs extends NetWorthProjectionConfig {
 }
 
 export interface NetWorthProjectionPoint {
+  /** Age reached during the calendar year just completed before this Jan 1. */
   age: number;
+  /** Calendar year of this Jan 1 balance. */
   year: number;
-  /** Nominal projected net worth at this age. */
+  /** Nominal projected net worth on Jan 1 of `year`. */
   netWorth: number;
   /** Net worth in today's dollars (nominal deflated by cumulative inflation). */
   netWorthReal: number;
@@ -117,7 +123,8 @@ export function projectNetWorth(
   const points: NetWorthProjectionPoint[] = [
     {
       age: startingAge,
-      year: year0,
+      // First point: Jan 1 of next year, at today's balance.
+      year: year0 + 1,
       netWorth: round2(startBalance),
       netWorthReal: round2(startBalance),
       income: 0,
@@ -146,7 +153,9 @@ export function projectNetWorth(
 
     points.push({
       age,
-      year: year0 + t,
+      // Jan 1 balance after the just-completed year (age `age` was reached
+      // during that year).
+      year: year0 + t + 1,
       netWorth: round2(balance),
       netWorthReal: round2(balance / inflationFactor),
       income: round2(income),
