@@ -1687,15 +1687,12 @@ input {
   color: var(--forest);
 }
 
-/* One marker per price group, positioned at its unlock balance on the bar */
+/* One marker per price group, positioned at its value on the bar */
 .reward-progress-track {
   position: relative;
   overflow: visible;
-  /* Reserve room for the current-saved label floating above the bar */
-  margin-top: 20px;
 }
 
-/* Current saved amount indicator on the bar */
 /* End labels for the reward-value scale */
 .reward-bar-scale {
   display: flex;
@@ -1704,33 +1701,6 @@ input {
   font-variant-numeric: tabular-nums;
   color: var(--text-faint);
   margin-top: 4px;
-}
-
-.reward-current-marker {
-  position: absolute;
-  top: 50%;
-  transform: translateX(-50%);
-  width: 3px;
-  height: 18px;
-  border-radius: 999px;
-  background: var(--personal-fg);
-  z-index: 2;
-}
-
-.reward-current-label {
-  position: absolute;
-  bottom: calc(100% + 5px);
-  transform: translateX(-50%);
-  font-size: 0.72rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  color: var(--personal-fg);
-  background: var(--personal-bg);
-  border: 1px solid rgba(164, 74, 20, 0.35);
-  border-radius: 999px;
-  padding: 1px 7px;
-  z-index: 2;
 }
 
 .reward-marker {

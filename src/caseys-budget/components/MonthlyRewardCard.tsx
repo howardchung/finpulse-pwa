@@ -11,6 +11,7 @@ import {
 import { formatCurrency } from '../lib/sheet';
 import {
   buildRewards,
+  priceForSurplus,
   WISHLIST_REPO_URL,
   type WishlistItem,
 } from '../lib/wishlist';
@@ -41,57 +42,37 @@ export function MonthlyRewardCard({
   const featured = progress.earnedReward ?? progress.nextReward;
   const isUnlocked = progress.earnedReward !== null;
 
-  // The progress bar is scaled by Business Checking balance, from $0 to
-  // the top group's target balance, with one marker per price group at its
-  // target balance. The fill and the current-saved indicator sit at the
-  // current balance on that scale, so the fill passes a group's marker
-  // exactly when that group unlocks.
-  const barEndBalance = Math.max(0, ...progress.groups.map((g) => g.requiredBalance));
-  const markerPct = (requiredBalance: number): number =>
-    barEndBalance > 0 ? Math.min(100, Math.max(0, (requiredBalance / barEndBalance) * 100)) : 0;
-  const surplusVsBase =
-    currentBalance !== null ? currentBalance - progress.baseTarget : null;
+  // The progress bar is scaled by reward value, from $0 to the most
+  // expensive group's price, with one marker per price group at its value.
+  // Spreading markers by value (instead of by cushion dollars, where the
+  // exponential targets bunch most groups at one end) keeps them gradual
+  // and distinguishable. The fill reaches the reward value the current
+  // cushion above the base target affords — the inverse of the unlock
+  // formula — so it passes a group's marker exactly when that group
+  // unlocks.
+  const barMaxPrice = Math.max(0, ...progress.groups.map((g) => g.thresholdPrice));
+  const markerPct = (thresholdPrice: number): number =>
+    barMaxPrice > 0 ? Math.min(100, Math.max(0, (thresholdPrice / barMaxPrice) * 100)) : 0;
   const barPct =
-    currentBalance === null || barEndBalance <= 0
+    currentBalance === null || barMaxPrice <= 0
       ? 0
-      : Math.min(100, Math.max(0, Math.round((currentBalance / barEndBalance) * 100)));
-  // Keep the saved-amount label on the bar at the edges instead of spilling
-  // outside the card; the indicator line itself stays at the exact position.
-  const currentLabelPct = Math.min(94, Math.max(6, barPct));
+      : Math.min(
+          100,
+          Math.max(
+            0,
+            Math.round(
+              (priceForSurplus(currentBalance - progress.baseTarget) / barMaxPrice) * 100
+            )
+          )
+        );
 
   const groupLabel = (price: number | null): string =>
     price !== null ? `${formatCurrency(price)} value` : 'Price TBD';
-  const currentTitle =
-    currentBalance !== null
-      ? `Business Checking ${formatCurrency(currentBalance)} saved · ${
-          (surplusVsBase ?? 0) >= 0
-            ? `${formatCurrency(surplusVsBase ?? 0)} above base target`
-            : `${formatCurrency(-(surplusVsBase ?? 0))} below base target`
-        }`
-      : '';
 
   const rewardBar = (
     <>
       <div className="progress-track reward-progress-track">
       <div className="progress-fill" style={{ width: `${barPct}%` }} />
-      {currentBalance !== null && (
-        <>
-          <span
-            className="reward-current-label"
-            style={{ left: `${currentLabelPct}%` }}
-            title={currentTitle}
-            aria-hidden="true"
-          >
-            {formatCurrency(currentBalance)} saved
-          </span>
-          <span
-            className="reward-current-marker"
-            style={{ left: `${barPct}%` }}
-            title={currentTitle}
-            aria-hidden="true"
-          />
-        </>
-      )}
       {progress.groups.map((group) => {
         const isNext =
           progress.nextReward !== null &&
@@ -106,7 +87,7 @@ export function MonthlyRewardCard({
                   ? 'reward-marker reward-marker-unlocked'
                   : 'reward-marker'
             }
-            style={{ left: `${markerPct(group.requiredBalance)}%` }}
+            style={{ left: `${markerPct(group.thresholdPrice)}%` }}
             title={`${groupLabel(group.price)} · Unlocks at ${formatCurrency(
               group.requiredBalance
             )} · ${group.rewards.map((r) => r.item.title).join(', ')}`}
@@ -116,8 +97,8 @@ export function MonthlyRewardCard({
       })}
       </div>
       <div className="reward-bar-scale" aria-hidden="true">
-        <span>$0 saved</span>
-        <span>{formatCurrency(barEndBalance)} top target</span>
+        <span>$0 value</span>
+        <span>{formatCurrency(barMaxPrice)} value</span>
       </div>
     </>
   );
