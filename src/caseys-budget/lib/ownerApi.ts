@@ -7,6 +7,7 @@ import {
 import {
   composeAppState,
   createDefaultUserState,
+  resolveSyncedOwners,
   syncedFileForOwner,
 } from '../../lib/stateSplit';
 import type { BudgetItem } from './sheet';
@@ -64,8 +65,9 @@ export function resolveTargetOwner(): string {
 
 /**
  * Scoped data loader for the standalone Casey's Budget entry: pulls only
- * `user.json` (ownership/categories/rules) and the target owner's
- * `synced-<owner>.json` from the GitHub data branch, composes them into an
+ * `user.json` (ownership/categories/rules) and the target owner's synced
+ * file (`synced-default.json` for the default user, else
+ * `synced-<owner>.json`) from the GitHub data branch, composes them into an
  * `AppState`, and filters it down to the target owner's accounts and their
  * transactions. Other owners' synced files are never fetched.
  */
@@ -75,12 +77,13 @@ export async function fetchTargetOwnerState(targetOwner: string): Promise<AppSta
   }
   const owner = targetOwner.trim() || DEFAULT_TARGET_OWNER;
 
-  const [userPull, syncedPull] = await Promise.all([
-    pullGitHubJson<UserState>(USER_DATA_FILE),
-    pullGitHubJson<SyncedState>(syncedFileForOwner(owner)),
-  ]);
-
+  // user.json first: it decides whether the target is the default user,
+  // whose file is always the stable synced-default.json (see syncedFileForOwner).
+  const userPull = await pullGitHubJson<UserState>(USER_DATA_FILE);
   const user: UserState = userPull?.data ?? createDefaultUserState();
+  const syncedPull = await pullGitHubJson<SyncedState>(
+    syncedFileForOwner(owner, resolveSyncedOwners(user))
+  );
   const synced: SyncedState = syncedPull?.data ?? {
     version: 1,
     demoMode: false,

@@ -222,7 +222,7 @@ function githubHeaders(token: string): Record<string, string> {
   };
 }
 
-/** Legacy combined synced file, read only as a migration fallback. Per-owner files are `synced-<owner>.json` (see `syncedFileForOwner` in stateSplit). */
+/** Legacy combined synced file, read only as a migration fallback. Per-owner files are `synced-default.json` for the default user (stable across renames) and `synced-<owner>.json` otherwise (see `syncedFileForOwner` in stateSplit). */
 export const SYNCED_DATA_FILE = 'synced.json';
 export const USER_DATA_FILE = 'user.json';
 

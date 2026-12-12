@@ -1509,6 +1509,10 @@ describe('per-owner synced split (synced-<owner>.json, ownership in user.json)',
     expect(syncedFileForOwner('Default')).toBe('synced-default.json');
     expect(syncedFileForOwner('Jamie')).toBe('synced-jamie.json');
     expect(syncedFileForOwner('Alex Smith')).toBe('synced-alex-smith.json');
+    // The default user (first resolved owner) always uses the stable
+    // synced-default.json filename, whatever its display name is.
+    expect(syncedFileForOwner('Howard', ['Howard', 'Alex'])).toBe('synced-default.json');
+    expect(syncedFileForOwner('Alex', ['Howard', 'Alex'])).toBe('synced-alex.json');
     expect(slugifyOwner('  Alex   Smith ')).toBe('alex-smith');
     expect(scriptSyncedFileForOwner('Default')).toBe('synced-default.json');
   });

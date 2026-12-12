@@ -33,8 +33,21 @@ export function slugifyOwner(owner: string): string {
   return slug || 'owner';
 }
 
-/** Per-owner synced data file on the GitHub `data` branch, e.g. `synced-default.json`. */
-export function syncedFileForOwner(owner: string): string {
+/** Stable filename for the default user's synced data, regardless of its display name. */
+export const SYNCED_DEFAULT_FILE = 'synced-default.json';
+
+/**
+ * Per-owner synced data file on the GitHub `data` branch. The default user
+ * (first in the resolved owners list) always uses the stable
+ * `synced-default.json` filename so renaming the default user never moves
+ * data between files; other owners use `synced-<slug>.json`. Without the
+ * owners list this falls back to the slug form for the given owner.
+ */
+export function syncedFileForOwner(owner: string, owners?: readonly string[]): string {
+  const defaultName = owners?.[0];
+  if (defaultName && owner.trim().toLowerCase() === defaultName.trim().toLowerCase()) {
+    return SYNCED_DEFAULT_FILE;
+  }
   return `synced-${slugifyOwner(owner)}.json`;
 }
 

@@ -89,10 +89,15 @@ async function main(): Promise<void> {
 
   const userStore = createGitHubStore({ repo, token, filePath: 'user.json', branch });
   const storesByOwner = new Map<string, GitHubStore>();
-  const storeForOwner = (owner: string): GitHubStore => {
+  const storeForOwner = (owner: string, owners: readonly string[]): GitHubStore => {
     let store = storesByOwner.get(owner);
     if (!store) {
-      store = createGitHubStore({ repo, token, filePath: syncedFileForOwner(owner), branch });
+      store = createGitHubStore({
+        repo,
+        token,
+        filePath: syncedFileForOwner(owner, owners),
+        branch,
+      });
       storesByOwner.set(owner, store);
     }
     return store;
@@ -106,7 +111,9 @@ async function main(): Promise<void> {
 
   const owners = resolvePersistedOwners(userHint);
   console.log(`[Refresh] Pulling per-owner synced files for: ${owners.join(', ')}...`);
-  const partPulls = await Promise.all(owners.map((owner) => storeForOwner(owner).pull()));
+  const partPulls = await Promise.all(
+    owners.map((owner) => storeForOwner(owner, owners).pull())
+  );
   const parts: PersistedOwnerSyncedPart[] = owners.flatMap((owner, i) =>
     partPulls[i]?.state
       ? [{ owner, state: partPulls[i]!.state as unknown as PersistedSyncedState }]
@@ -190,11 +197,11 @@ async function main(): Promise<void> {
     for (const part of splitParts) {
       const nextRevision = (prevRevisionByOwner.get(part.owner) ?? 0) + 1;
       const nextSynced: PersistedSyncedState = { ...part.state, revision: nextRevision };
-      const filePath = syncedFileForOwner(part.owner);
+      const filePath = syncedFileForOwner(part.owner, owners);
       console.log(
         `[Refresh] Pushing ${filePath} (${nextSynced.accounts.length} accounts, ${nextSynced.transactions.length} transactions, ${nextSynced.pendingTransactions?.length ?? 0} pending transactions in separate list, rev ${nextRevision})...`
       );
-      await storeForOwner(part.owner).push(
+      await storeForOwner(part.owner, owners).push(
         nextSynced as unknown as Record<string, unknown>,
         `Daily FinPulse sync (${dateStamp})`
       );

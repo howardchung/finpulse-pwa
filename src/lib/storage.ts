@@ -94,7 +94,7 @@ export async function fetchServerState(): Promise<ServerStateResult> {
 
   const owners = resolveSyncedOwners(effectiveUser);
   const partPulls = await Promise.all(
-    owners.map((owner) => pullGitHubJson<SyncedState>(syncedFileForOwner(owner)))
+    owners.map((owner) => pullGitHubJson<SyncedState>(syncedFileForOwner(owner, owners)))
   );
   const parts: OwnerSyncedPart[] = owners.flatMap((owner, i) =>
     partPulls[i]?.data ? [{ owner, state: partPulls[i]!.data }] : []
