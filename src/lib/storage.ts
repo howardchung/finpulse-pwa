@@ -5,7 +5,6 @@ import {
   isGitHubConfigured,
   pullGitHubJson,
   pushGitHubUserState,
-  SYNCED_DATA_FILE,
   USER_DATA_FILE,
 } from './githubClient';
 import {
@@ -63,9 +62,8 @@ export interface ServerStateResult {
   revision?: number;
   /**
    * Change-detection fingerprint for the synced files (not a single file's
-   * revision): the sum of the per-owner `synced-<owner>.json` revisions, or
-   * the legacy `synced.json` revision before the split. Any owner's file
-   * being bumped by the daily refresh changes the sum.
+   * revision): the sum of the per-owner `synced-<owner>.json` revisions.
+   * Any owner's file being bumped by the daily refresh changes the sum.
    */
   syncedRevision?: number;
 }
@@ -109,15 +107,13 @@ export async function fetchServerState(): Promise<ServerStateResult> {
       0
     );
   } else {
-    // Pre-split deployments (or the window before the first per-owner refresh):
-    // fall back to the legacy combined synced.json, if present.
-    const legacyPull = await pullGitHubJson<SyncedState>(SYNCED_DATA_FILE);
-    if (!legacyPull?.data && !userData) {
+    // No per-owner synced files (fresh deployment): compose from user.json
+    // alone over an empty synced state, unless user.json is missing too.
+    if (!userData) {
       return { exists: false, state: null };
     }
-    effectiveSynced = legacyPull?.data ?? EMPTY_SYNCED_STATE;
-    syncedRevision =
-      typeof legacyPull?.data?.revision === 'number' ? legacyPull.data.revision : 0;
+    effectiveSynced = EMPTY_SYNCED_STATE;
+    syncedRevision = 0;
   }
 
   const composed = composeAppState(effectiveSynced, effectiveUser);

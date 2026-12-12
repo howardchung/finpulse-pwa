@@ -881,7 +881,7 @@ describe('GitHub Actions refresh & conflict merge', () => {
   });
 });
 
-describe('Two-file split (synced.json + user.json)', () => {
+describe('Split (per-owner synced files + user.json)', () => {
   it('migrates legacy state into SyncedState + UserState and replays manual categoryOverrides', () => {
     const demo = createDemoState(new Date('2026-06-15T12:00:00Z'));
     const tx0 = demo.transactions[0];
@@ -921,7 +921,7 @@ describe('Two-file split (synced.json + user.json)', () => {
     const synced = extractSyncedState(legacy);
     const user = extractUserState(legacy);
 
-    // synced.json should not contain manual accounts, manual snapshots, or inline manualCategory flags
+    // Synced state should not contain manual accounts, manual snapshots, or inline manualCategory flags
     expect(synced.accounts.some((a) => a.isManual)).toBe(false);
     expect(synced.snapshots.some((s) => s.source === 'manual')).toBe(false);
     expect(synced.transactions.some((t) => t.manualCategory)).toBe(false);
@@ -932,7 +932,7 @@ describe('Two-file split (synced.json + user.json)', () => {
     expect(user.manualAccounts.map((a) => a.id)).toEqual(['manual_home_1']);
     expect(user.manualSnapshots.map((s) => s.date)).toEqual(['2025-01-01']);
 
-    // Replaying user.json over synced.json restores everything deterministically
+    // Replaying user.json over the synced state restores everything deterministically
     const composed = composeAppState(synced, user);
     const replayedTx0 = composed.transactions.find((t) => t.id === tx0.id);
     const replayedTx1 = composed.transactions.find((t) => t.id === tx1.id);
@@ -1016,7 +1016,7 @@ describe('Two-file split (synced.json + user.json)', () => {
     const user = extractUserState({ ...demo, projectionConfig: shared, projectionConfigs: { Casey: casey } });
     expect(user.projectionConfig).toEqual(shared);
     expect(user.projectionConfigs?.Casey).toEqual(casey);
-    // Projection config is user-authored: it must not leak into synced.json.
+    // Projection config is user-authored: it must not leak into the synced state.
     expect(extractSyncedState(demo)).not.toHaveProperty('projectionConfig');
 
     const composed = composeAppState(extractSyncedState(demo), user);
@@ -1037,7 +1037,7 @@ describe('Two-file split (synced.json + user.json)', () => {
     expect(replayed[0].categoryId).toBe(matchCategory(tx, []));
   });
 
-  it('mergeSimpleFinIntoSyncedState keeps synced.json clean while including manual accounts in net worth snapshot', () => {
+  it('mergeSimpleFinIntoSyncedState keeps synced state clean while including manual accounts in net worth snapshot', () => {
     const syncedAt = new Date('2026-06-15T12:00:00Z').getTime();
     const nextSynced = mergeSimpleFinIntoSyncedState(
       {
@@ -1086,7 +1086,7 @@ describe('Two-file split (synced.json + user.json)', () => {
       }
     );
 
-    // synced.json has only the SimpleFIN account (not the manual house)
+    // Synced state has only the SimpleFIN account (not the manual house)
     expect(nextSynced.accounts.map((a) => a.id)).toEqual(['acc_chk']);
     // Today's net worth snapshot includes the manual house ($10k + $500k = $510k)
     expect(nextSynced.snapshots[0].assets).toBe(510000);
@@ -1150,7 +1150,7 @@ describe('Two-file split (synced.json + user.json)', () => {
     expect(household[0].netWorth).toBe(510000);
   });
 
-  it('filters pending transactions out of synced.json transactions into a separate list', () => {
+  it('filters pending transactions out of synced transactions into a separate list', () => {
     const demo = createDemoState(new Date('2026-06-15T12:00:00Z'));
     const legacyPending: Transaction = {
       ...demo.transactions[0],
@@ -1186,7 +1186,7 @@ describe('Two-file split (synced.json + user.json)', () => {
     ]);
   });
 
-  it('migrates pending entries intermixed in a legacy synced.json on compose', () => {
+  it('migrates pending entries intermixed in synced transactions on compose', () => {
     const demo = createDemoState(new Date('2026-06-15T12:00:00Z'));
     const legacyPending: Transaction = {
       ...demo.transactions[0],
@@ -1801,9 +1801,8 @@ describe('per-owner synced split (synced-<owner>.json, ownership in user.json)',
     expect(merged.transactions).toHaveLength(2);
   });
 
-  // Integration: fetchServerState resolves owners from user.json, pulls each
-  // synced-<owner>.json, and only falls back to legacy synced.json when no
-  // per-owner files exist.
+  // Integration: fetchServerState resolves owners from user.json and pulls
+  // each owner's synced-<owner>.json file.
   const stubGitHubFiles = (files: Record<string, unknown>) => {
     vi.stubGlobal('localStorage', {
       getItem: () => JSON.stringify({ repo: 'o/r', branch: 'data', token: 'tok' }),
@@ -1847,14 +1846,6 @@ describe('per-owner synced split (synced-<owner>.json, ownership in user.json)',
         pendingTransactions: [],
         snapshots: [],
       },
-      // Stale legacy file must be ignored once per-owner files exist.
-      'synced.json': {
-        ...synced,
-        revision: 99,
-        accounts: [{ ...caseyAcc, id: 'legacy_only', owner: undefined }],
-        transactions: [],
-        pendingTransactions: [],
-      },
     });
     try {
       const res = await fetchServerState();
@@ -1866,37 +1857,34 @@ describe('per-owner synced split (synced-<owner>.json, ownership in user.json)',
       );
       expect(res.state?.accounts.find((a) => a.id === caseyAcc.id)?.owner).toBe('Default');
       expect(res.state?.accounts.find((a) => a.id === howardAcc.id)?.owner).toBe('Default');
-      expect(res.state?.accounts.some((a) => a.id === 'legacy_only')).toBe(false);
     } finally {
       vi.unstubAllGlobals();
     }
   });
 
-  it('fetchServerState falls back to legacy synced.json when no per-owner files exist', async () => {
+  it('fetchServerState composes user.json alone when no per-owner files exist', async () => {
     const demo = createDemoState(new Date('2026-06-15T12:00:00Z'));
-    const legacyAccount = { ...demo.accounts[0], owner: 'Casey' };
-    const user = { ...extractUserState(demo), accountOverrides: {}, revision: 2 };
-    stubGitHubFiles({
-      'user.json': user,
-      'synced.json': {
-        version: 1,
-        revision: 11,
-        demoMode: false,
-        lastSyncedAt: 123,
-        syncErrors: [],
-        accounts: [{ ...legacyAccount }],
-        transactions: demo.transactions.filter((t) => t.accountId === legacyAccount.id),
-        pendingTransactions: [],
-        snapshots: [],
-      },
-    });
+    const user = { ...extractUserState(demo), revision: 2 };
+    stubGitHubFiles({ 'user.json': user });
     try {
       const res = await fetchServerState();
       expect(res.exists).toBe(true);
-      expect(res.syncedRevision).toBe(11);
-      // Legacy Casey in-file owner normalizes to Default (Casey is not an
-      // explicit owner in user.json).
-      expect(res.state?.accounts.find((a) => a.id === legacyAccount.id)?.owner).toBe('Default');
+      expect(res.revision).toBe(2);
+      expect(res.syncedRevision).toBe(0);
+      // Only the user-owned manual accounts are present; no synced data.
+      expect(res.state?.accounts.map((a) => a.id)).toEqual(user.manualAccounts.map((a) => a.id));
+      expect(res.state?.transactions).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('fetchServerState reports no server state when neither user.json nor per-owner files exist', async () => {
+    stubGitHubFiles({});
+    try {
+      const res = await fetchServerState();
+      expect(res.exists).toBe(false);
+      expect(res.state).toBeNull();
     } finally {
       vi.unstubAllGlobals();
     }

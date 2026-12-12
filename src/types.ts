@@ -192,7 +192,6 @@ export interface AccountOverride {
  * by the daily GitHub Actions refresh job. Accounts in these files carry no
  * `owner` — ownership lives in `user.json` (`accountOverrides` /
  * `manualAccounts`) and determines which owner's file an account belongs to.
- * A legacy combined `synced.json` may still be read as a migration fallback.
  */
 export interface SyncedState {
   version: number;

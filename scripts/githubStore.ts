@@ -1,7 +1,7 @@
 export interface GitHubStoreConfig {
   repo: string; // e.g. "howardchung/finpulse-data"
   token: string;
-  filePath?: string; // default "synced.json"
+  filePath: string;
   branch?: string; // default "data"
   debounceMs?: number; // default 30_000 (30s)
   fetchImpl?: typeof fetch;
@@ -12,30 +12,13 @@ export interface GitHubStore {
   readonly repo: string;
   pull: () => Promise<{ state: Record<string, unknown>; sha: string } | null>;
   push: (state: Record<string, unknown>, message?: string) => Promise<void>;
-  /** Deletes the file from the branch. Returns false when it did not exist. */
-  remove: (message?: string) => Promise<boolean>;
   schedulePush: (state: Record<string, unknown>, message?: string) => void;
   flush: () => Promise<void>;
   close: () => void;
 }
 
-export function createGitHubStoreFromEnv(fetchImpl: typeof fetch = fetch): GitHubStore | null {
-  const repo = (process.env.GITHUB_DATA_REPO || '').trim();
-  const token = (process.env.GITHUB_DATA_TOKEN || '').trim();
-  if (!repo || !token) return null;
-
-  return createGitHubStore({
-    repo,
-    token,
-    filePath: (process.env.GITHUB_DATA_PATH || 'synced.json').trim(),
-    branch: (process.env.GITHUB_DATA_BRANCH || 'data').trim(),
-    debounceMs: Number(process.env.GITHUB_SYNC_DEBOUNCE_MS || 30_000),
-    fetchImpl,
-  });
-}
-
 export function createGitHubStore(config: GitHubStoreConfig): GitHubStore {
-  const filePath = config.filePath || 'synced.json';
+  const filePath = config.filePath;
   const branch = config.branch || 'data';
   const debounceMs = Math.max(0, config.debounceMs ?? 30_000);
   const fetchImpl = config.fetchImpl || fetch;
@@ -140,35 +123,6 @@ export function createGitHubStore(config: GitHubStoreConfig): GitHubStore {
     }
   }
 
-  async function remove(message = 'Remove legacy FinPulse synced.json'): Promise<boolean> {
-    if (!lastKnownSha) {
-      try {
-        await pull();
-      } catch {
-        return false;
-      }
-    }
-    if (!lastKnownSha) return false;
-
-    const res = await fetchImpl(contentsUrl(), {
-      method: 'DELETE',
-      headers: baseHeaders,
-      body: JSON.stringify({ message, sha: lastKnownSha, branch }),
-    });
-    if (res.status === 404) {
-      lastKnownSha = null;
-      return false;
-    }
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      throw new Error(
-        `GitHub delete failed (HTTP ${res.status}): ${text.slice(0, 200)}`
-      );
-    }
-    lastKnownSha = null;
-    return true;
-  }
-
   async function flush(): Promise<void> {
     if (debounceTimer) {
       clearTimeout(debounceTimer);
@@ -232,7 +186,6 @@ export function createGitHubStore(config: GitHubStoreConfig): GitHubStore {
     repo: config.repo,
     pull,
     push,
-    remove,
     schedulePush,
     flush,
     close,

@@ -457,8 +457,7 @@ export function extractSyncedStates(state: AppState): OwnerSyncedPart[] {
 
 /**
  * Composes the live `AppState` by replaying `UserState` (`user.json`) over
- * `SyncedState` (merged from the per-owner `synced-<owner>.json` files, or a
- * legacy combined `synced.json`).
+ * `SyncedState` (merged from the per-owner `synced-<owner>.json` files).
  */
 export function composeAppState(
   synced: SyncedState,

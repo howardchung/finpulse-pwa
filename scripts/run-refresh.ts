@@ -66,15 +66,13 @@ async function refreshPropertyValues(
  * Daily GitHub Actions refresh runner (per-owner synced split):
  * 1. Pulls `user.json` (read-only — it owns account ownership and the owner
  *    list) and each owner's `synced-<owner>.json`, merging them into one
- *    combined state. Falls back to the legacy combined `synced.json` when no
- *    per-owner files exist yet (one-time migration).
+ *    combined state.
  * 2. Re-fetches King County Assessor valuations for every property account in
  *    the combined state.
  * 3. Syncs SimpleFIN, then splits the result back per owner (ownership from
  *    `user.json`) and pushes each `synced-<owner>.json` with its own bumped
  *    revision. Never writes `user.json` (owned exclusively by the PWA).
- * 4. After a legacy migration, deletes the stale combined `synced.json`.
- * 5. Fetches S&P 500 (^GSPC) YTD data and commits `sp500-ytd.json` to the
+ * 4. Fetches S&P 500 (^GSPC) YTD data and commits `sp500-ytd.json` to the
  *    `data` branch.
  */
 async function main(): Promise<void> {
@@ -122,8 +120,6 @@ async function main(): Promise<void> {
 
   const prevRevisionByOwner = new Map<string, number>();
   let prevSynced: PersistedSyncedState | null = null;
-  let legacyStore: GitHubStore | null = null;
-  let legacyPulled = false;
 
   if (parts.length > 0) {
     prevSynced = mergePersistedSyncedStates(parts);
@@ -132,19 +128,6 @@ async function main(): Promise<void> {
         part.owner,
         typeof part.state.revision === 'number' ? part.state.revision : 0
       );
-    }
-  } else {
-    // One-time migration: no per-owner files yet, read the legacy combined
-    // synced.json and split it on this run's push.
-    legacyStore = createGitHubStore({ repo, token, filePath: 'synced.json', branch });
-    console.log('[Refresh] No per-owner synced files found; pulling legacy synced.json...');
-    const pulledLegacy = await legacyStore.pull();
-    legacyPulled = Boolean(pulledLegacy?.state);
-    if (pulledLegacy?.state) {
-      const legacy = pulledLegacy.state as unknown as PersistedSyncedState;
-      prevSynced = legacy;
-      const legacyRevision = typeof legacy.revision === 'number' ? legacy.revision : 0;
-      for (const owner of owners) prevRevisionByOwner.set(owner, legacyRevision);
     }
   }
 
@@ -206,26 +189,6 @@ async function main(): Promise<void> {
         `Daily FinPulse sync (${dateStamp})`
       );
       console.log(`[Refresh] ${filePath} updated!`);
-    }
-
-    // Migration complete: remove the legacy combined file so the stale copy
-    // cannot be mistaken for current data. Non-fatal if this fails — both
-    // this script and the PWA prefer the per-owner files when present.
-    if (legacyPulled && legacyStore) {
-      try {
-        const removed = await legacyStore.remove(`Remove legacy synced.json after per-owner split (${dateStamp})`);
-        console.log(
-          removed
-            ? '[Refresh] Legacy synced.json removed after per-owner split.'
-            : '[Refresh] Legacy synced.json already gone.'
-        );
-      } catch (err) {
-        console.warn(
-          `[Refresh] Could not remove legacy synced.json: ${
-            err instanceof Error ? err.message : String(err)
-          }`
-        );
-      }
     }
   }
 
