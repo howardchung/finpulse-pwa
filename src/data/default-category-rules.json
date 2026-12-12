@@ -328,11 +328,6 @@
   { "pattern": "natl park", "categoryId": "travel" },
   { "pattern": "national park", "categoryId": "travel" },
 
-  { "pattern": "geico", "categoryId": "insurance" },
-  { "pattern": "progressive", "categoryId": "insurance" },
-  { "pattern": "state farm", "categoryId": "insurance" },
-  { "pattern": "lemonade ins", "categoryId": "insurance" },
-  { "pattern": "insurance", "categoryId": "insurance" },
   { "pattern": "maintenance fee", "categoryId": "other" },
   { "pattern": "fee waived", "categoryId": "other" },
   { "pattern": "fee reimbursement", "categoryId": "other" },
