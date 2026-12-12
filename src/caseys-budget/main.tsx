@@ -4,16 +4,16 @@ import type { AppState } from '../types';
 import { createDemoState } from '../lib/demoData';
 import { hydrateGitHubConfigFromLocation } from '../lib/githubClient';
 import { CaseysBudgetView } from './CaseysBudgetView';
-import { fetchTargetOwnerState, resolveTargetOwner } from './lib/ownerApi';
+import { fetchTargetOwnerState } from './lib/ownerApi';
 
 // Standalone entry for Casey's Budget (caseys-budget/index.html). Unlike the
 // main FinPulse entry, this mounts CaseysBudgetView directly — no App shell,
-// no FinPulse views — and loads only the target owner's synced file plus
-// user.json via fetchTargetOwnerState.
+// no FinPulse views — and loads only Casey's synced file plus user.json via
+// fetchTargetOwnerState. The owner is always Casey; it is never taken from
+// FinPulse's selected owner, a URL param, or a stored preference.
 hydrateGitHubConfigFromLocation();
 
 const CaseyBudgetApp: React.FC = () => {
-  const [targetOwner] = useState<string>(() => resolveTargetOwner());
   // Demo state until the scoped GitHub fetch lands (or forever when GitHub
   // isn't configured): CaseysBudgetView suppresses bank data in demo mode
   // while the sheet/wishlist sections still work.
@@ -22,11 +22,11 @@ const CaseyBudgetApp: React.FC = () => {
 
   const load = useCallback(async () => {
     try {
-      setState(await fetchTargetOwnerState(targetOwner));
+      setState(await fetchTargetOwnerState());
     } catch {
       // Keep the current (demo/cached) state; the view surfaces token setup.
     }
-  }, [targetOwner]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -47,7 +47,6 @@ const CaseyBudgetApp: React.FC = () => {
     <CaseysBudgetView
       state={state}
       isOffline={isOffline}
-      targetOwner={targetOwner}
       onPullFromGitHub={load}
     />
   );

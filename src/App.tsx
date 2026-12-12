@@ -80,11 +80,11 @@ function isCaseysBudgetPath(): boolean {
 
 // Builds the Casey's Budget URL, forwarding any GitHub sync params from the
 // query string or hash so the link works as a plain <a href> (openable in a
-// new tab via right-click / Ctrl-Cmd-click / middle-click). The currently
-// selected owner (unless "All") is forwarded as `owner` so the standalone
-// Casey app targets the same user; an `owner` already present in the current
-// URL is preserved when the selection is "All".
-function caseysBudgetHref(selectedOwner: string): string {
+// new tab via right-click / Ctrl-Cmd-click / middle-click). No owner is ever
+// forwarded: Casey's Budget always uses Casey, never FinPulse's selected
+// owner (which defaults to the default user, e.g. Howard — forwarding it
+// made Casey's Budget fetch that user's transactions instead of Casey's).
+function caseysBudgetHref(): string {
   if (typeof window === 'undefined') return '/caseys-budget/';
   const existingHash = window.location.hash.replace(/^#\/?/, '');
   const existingQuery = existingHash.includes('?') ? existingHash.split('?')[1] : '';
@@ -95,11 +95,6 @@ function caseysBudgetHref(selectedOwner: string): string {
     const val = searchParams.get(key) || existingParams.get(key);
     if (val) forward.set(key, val);
   }
-  const owner =
-    selectedOwner && selectedOwner !== 'All'
-      ? selectedOwner
-      : searchParams.get('owner') || existingParams.get('owner');
-  if (owner) forward.set('owner', owner);
   const qs = forward.toString();
   return qs ? `/caseys-budget/?${qs}` : '/caseys-budget/';
 }
@@ -821,10 +816,10 @@ export const App: React.FC = () => {
       <React.Suspense
         fallback={<div style={{ padding: 24 }}>Loading Casey&rsquo;s Budget…</div>}
       >
+        {/* CaseysBudgetView always targets Casey internally — never `selectedOwner`. */}
         <CaseysBudgetView
           state={state}
           isOffline={isOffline}
-          targetOwner={selectedOwner === 'All' ? 'Casey' : selectedOwner}
           onPullFromGitHub={pullLatestFromGitHub}
         />
       </React.Suspense>
@@ -921,7 +916,7 @@ export const App: React.FC = () => {
             </button>
             <a
               className="btn btn-primary btn-sm"
-              href={caseysBudgetHref(selectedOwner)}
+              href={caseysBudgetHref()}
               title="Open Casey's Budget"
               aria-label="Open Casey's Budget"
             >
