@@ -16,7 +16,6 @@ export const DEFAULT_CATEGORIES: Category[] = [
   { id: 'transport', name: 'Transportation', kind: 'expense', color: '#8b5cf6', monthlyBudget: 300 },
   { id: 'healthcare', name: 'Healthcare', kind: 'expense', color: '#ec4899', monthlyBudget: 200 },
   { id: 'shopping', name: 'Shopping', kind: 'expense', color: '#e11d48', monthlyBudget: 450 },
-  { id: 'subscriptions', name: 'Subscriptions', kind: 'expense', color: '#a855f7', monthlyBudget: 120 },
   { id: 'entertainment', name: 'Entertainment', kind: 'expense', color: '#d946ef', monthlyBudget: 200 },
   { id: 'travel', name: 'Travel', kind: 'expense', color: '#0ea5e9', monthlyBudget: 350 },
   { id: 'business_exp', name: 'Business', kind: 'expense', color: '#0f766e', taxTag: 'business_expense' },
