@@ -38,7 +38,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [flowFilter, setFlowFilter] = useState<'all' | 'expense' | 'income' | 'uncategorized'>('all');
   // Posted transactions and pending transactions are separate lists
-  // (pending is filtered out of synced.json's main list); this toggle
+  // (pending is filtered out of the synced files' main list); this toggle
   // switches between viewing them.
   const [listScope, setListScope] = useState<'posted' | 'pending'>('posted');
   const pendingTransactions = useMemo(

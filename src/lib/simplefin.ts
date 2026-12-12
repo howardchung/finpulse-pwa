@@ -69,7 +69,7 @@ export function mergeSimpleFinPayload(
           : undefined,
       balanceDate: sfAcc['balance-date'] || Math.floor(Date.now() / 1000),
       type: existing?.type || inferAccountType(sfAcc),
-      owner: existing?.owner || 'Howard',
+      owner: existing?.owner || 'Default',
       isManual: false,
     };
   });
@@ -153,9 +153,9 @@ export function mergeSimpleFinPayload(
   const today = new Date();
   const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
 
-  const owners = [...new Set(allAccounts.map((a) => a.owner || 'Howard'))];
+  const owners = [...new Set(allAccounts.map((a) => a.owner || 'Default'))];
   const todaysSnapshots = owners.map((owner) => {
-    const owned = allAccounts.filter((a) => (a.owner || 'Howard') === owner);
+    const owned = allAccounts.filter((a) => (a.owner || 'Default') === owner);
     const nw = computeCurrentNetWorth(owned);
     return {
       date: todayStr,

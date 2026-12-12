@@ -213,7 +213,7 @@ export function createDemoState(referenceDate: Date = new Date()): AppState {
       liabilities,
       netWorth: Math.round((assets - liabilities) * 100) / 100,
       source: 'sync',
-      owner: 'Howard',
+      owner: 'Default',
     });
   }
 
@@ -224,10 +224,10 @@ export function createDemoState(referenceDate: Date = new Date()): AppState {
     liabilities: 13995.8,
     netWorth: 133555.25,
     source: 'sync',
-    owner: 'Howard',
+    owner: 'Default',
   };
 
-  // Pending demo transactions live in their own list, mirroring synced.json:
+  // Pending demo transactions live in their own list, mirroring the synced files:
   // `transactions` holds posted entries only so totals exclude pending items.
   const pendingTransactions = transactions.filter((t) => t.pending);
   const postedTransactions = transactions.filter((t) => !t.pending);

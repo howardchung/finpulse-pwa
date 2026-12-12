@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Account, PropertyValuation, Transaction } from '../types';
 import { DEFAULT_CATEGORIES, matchCategory, normalizeMerchant } from '../lib/categories';
 import {
@@ -18,6 +18,7 @@ import {
   getTaxParamsForYear,
 } from '../lib/tax';
 import { createDemoState } from '../lib/demoData';
+import { fetchServerState } from '../lib/storage';
 import { mergeSimpleFinPayload } from '../lib/simplefin';
 import { extractGitHubConfigFromUrl } from '../lib/githubClient';
 import { buildKingCountyWhereClause, lookupKingCountyProperty } from '../lib/property';
@@ -25,18 +26,30 @@ import {
   applyOwnerCategoryBudgets,
   composeAppState,
   extractSyncedState,
+  extractSyncedStates,
   extractUserState,
   getOwnerProjectionConfig,
   getOwnerTaxConfig,
+  mergeSyncedStates,
+  normalizeOwners,
   replayCategorization,
+  resolveSyncedOwners,
+  slugifyOwner,
+  splitSyncedState,
+  syncedFileForOwner,
 } from '../lib/stateSplit';
 import {
   buildSimpleFinAccountsRequest,
   computeSimpleFinStartDate,
   decodeSetupToken,
+  mergePersistedSyncedStates,
   mergeSimpleFinIntoSyncedState,
+  resolvePersistedOwners,
   runSimpleFinSyncOnState,
+  splitPersistedSyncedState,
+  syncedFileForOwner as scriptSyncedFileForOwner,
   validateHttpsUrl,
+  type PersistedSyncedState,
 } from '../../scripts/sync';
 import { mergeConflictingStates, type RevisionedAppState } from '../../scripts/merge';
 
@@ -775,7 +788,7 @@ describe('GitHub Actions refresh & conflict merge', () => {
     expect(result.nextState?.transactions[0].categoryId).toBe('groceries');
     const lastSnap = result.nextState?.snapshots[result.nextState.snapshots.length - 1];
     expect(lastSnap?.netWorth).toBe(855200);
-    expect(lastSnap?.owner).toBe('Howard');
+    expect(lastSnap?.owner).toBe('Default');
   });
 
   it('smart-merges stale client edits with newer GitHub Actions syncs', () => {
@@ -868,6 +881,7 @@ describe('Two-file split (synced.json + user.json)', () => {
     const legacy = {
       ...demo,
       demoMode: false,
+      owners: ['Casey'],
       accounts: [
         ...demo.accounts.map((a, idx) =>
           idx === 0 ? { ...a, owner: 'Casey', type: 'savings' as const } : a
@@ -1069,7 +1083,7 @@ describe('Two-file split (synced.json + user.json)', () => {
     // Today's net worth snapshot includes the manual house ($10k + $500k = $510k)
     expect(nextSynced.snapshots[0].assets).toBe(510000);
     expect(nextSynced.snapshots[0].netWorth).toBe(510000);
-    expect(nextSynced.snapshots[0].owner).toBe('Howard');
+    expect(nextSynced.snapshots[0].owner).toBe('Default');
     // Raw transaction has no manualCategory flag
     expect(nextSynced.transactions[0].manualCategory).toBeUndefined();
   });
@@ -1101,6 +1115,7 @@ describe('Two-file split (synced.json + user.json)', () => {
       syncedAt,
       {
         version: 1,
+        owners: ['Casey'],
         accountOverrides: { acc_chk: { owner: 'Casey' } },
         manualAccounts: [
           {
@@ -1119,7 +1134,7 @@ describe('Two-file split (synced.json + user.json)', () => {
 
     expect(nextSynced.snapshots).toHaveLength(2);
     expect(nextSynced.snapshots.find((s) => s.owner === 'Casey')?.netWorth).toBe(10000);
-    expect(nextSynced.snapshots.find((s) => s.owner === 'Howard')?.netWorth).toBe(500000);
+    expect(nextSynced.snapshots.find((s) => s.owner === 'Default')?.netWorth).toBe(500000);
 
     // The All series sums the per-owner snapshots back to the household total.
     const household = buildNetWorthSeries(nextSynced.snapshots, 0, new Date(syncedAt), 'All');
@@ -1419,7 +1434,7 @@ describe('Two-file split (synced.json + user.json)', () => {
 
     expect(nextSynced.snapshots[0].assets).toBe(750000);
     expect(nextSynced.snapshots[0].netWorth).toBe(750000);
-    expect(nextSynced.snapshots[0].owner).toBe('Howard');
+    expect(nextSynced.snapshots[0].owner).toBe('Default');
     expect(nextSynced.propertyValues?.manual_house.totalValue).toBe(750000);
   });
 
@@ -1471,5 +1486,349 @@ describe('Two-file split (synced.json + user.json)', () => {
     expect(results[0].landValue).toBe(300000);
     expect(results[0].improvementValue).toBe(200000);
     expect(results[0].pin).toBe('1234567890');
+  });
+});
+
+describe('per-owner synced split (synced-<owner>.json, ownership in user.json)', () => {
+  const valuation = (totalValue: number): PropertyValuation => ({
+    pin: '1234567890',
+    address: '1 Main St',
+    city: 'Seattle',
+    zip: '98101',
+    landValue: totalValue / 2,
+    improvementValue: totalValue / 2,
+    totalValue,
+    propertyUse: 'SFR',
+    lotSqFt: 5000,
+    fetchedAt: 1700000000,
+  });
+
+  it('names per-owner synced files by slugified owner', () => {
+    expect(syncedFileForOwner('Default')).toBe('synced-default.json');
+    expect(syncedFileForOwner('Jamie')).toBe('synced-jamie.json');
+    expect(syncedFileForOwner('Alex Smith')).toBe('synced-alex-smith.json');
+    expect(slugifyOwner('  Alex   Smith ')).toBe('alex-smith');
+    expect(scriptSyncedFileForOwner('Default')).toBe('synced-default.json');
+  });
+
+  it('resolves only the default user plus explicit user.json owners (no referenced-owner discovery)', () => {
+    expect(resolveSyncedOwners(null)).toEqual(['Default']);
+    expect(resolveSyncedOwners({})).toEqual(['Default']);
+    expect(resolveSyncedOwners({ owners: ['Alex'] })).toEqual(['Default', 'Alex']);
+    expect(resolveSyncedOwners({ owners: ['Default', 'Alex'] })).toEqual(['Default', 'Alex']);
+  });
+
+  it('maintains the owners list in user.json via normalizeOwners (trim, dedupe, reserved All)', () => {
+    expect(normalizeOwners(undefined)).toEqual([]);
+    expect(normalizeOwners(null)).toEqual([]);
+    expect(normalizeOwners([' Alex ', 'alex', 'ALL', '', '  ', 'Jamie', 'jamie '])).toEqual([
+      'Alex',
+      'Jamie',
+    ]);
+    // Resolution de-duplicates case-insensitively and drops the reserved "All".
+    expect(resolveSyncedOwners({ owners: ['Alex', 'alex', 'ALL'] })).toEqual(['Default', 'Alex']);
+    expect(resolvePersistedOwners({ owners: ['Alex', 'alex', 'All'] })).toEqual([
+      'Default',
+      'Alex',
+    ]);
+
+    // extractUserState persists the cleaned list to user.json.
+    const demo = createDemoState(new Date('2026-06-15T12:00:00Z'));
+    const user = extractUserState({ ...demo, owners: [' Alex ', 'alex', 'All', 'Jamie'] });
+    expect(user.owners).toEqual(['Alex', 'Jamie']);
+    // And composeAppState surfaces the same list back onto AppState.owners.
+    const composed = composeAppState(extractSyncedState(demo), user);
+    expect(composed.owners).toEqual(['Alex', 'Jamie']);
+    expect(resolveSyncedOwners({ owners: composed.owners })).toEqual([
+      'Default',
+      'Alex',
+      'Jamie',
+    ]);
+    // No owners configured -> stays undefined in user.json (Default only).
+    expect(extractUserState(demo).owners).toBeUndefined();
+  });
+
+  it('splits synced data per owner, strips account owner, and round-trips through user.json ownership', () => {
+    const demo = createDemoState(new Date('2026-06-15T12:00:00Z'));
+    const ownersByIndex = ['Casey', 'Howard', 'Alex', 'Casey', 'Howard'];
+    const accounts = demo.accounts.map((a, i) => ({ ...a, owner: ownersByIndex[i] }));
+    const manualCasey: Account = {
+      ...accounts[0],
+      id: 'manual_casey_home',
+      name: 'Casey Home',
+      type: 'real_estate',
+      isManual: true,
+      owner: 'Casey',
+    };
+    const manualHoward: Account = {
+      ...accounts[1],
+      id: 'manual_howard_home',
+      name: 'Howard Home',
+      type: 'real_estate',
+      isManual: true,
+      owner: 'Howard',
+    };
+    const state = {
+      ...demo,
+      accounts: [...accounts, manualCasey, manualHoward],
+      owners: ['Alex'],
+      snapshots: [
+        ...demo.snapshots,
+        { date: '2026-06-01', assets: 10, liabilities: 0, netWorth: 10, source: 'sync' as const, owner: 'Casey' },
+        // Legacy household snapshot (no owner) stays with the default owner.
+        { date: '2026-05-01', assets: 20, liabilities: 0, netWorth: 20, source: 'sync' as const },
+      ],
+      propertyValues: {
+        manual_casey_home: valuation(100),
+        manual_howard_home: valuation(200),
+        unknown_manual: valuation(300),
+      },
+    };
+
+    // Ownership lives in user.json, not in synced accounts.
+    expect(extractSyncedState(state).accounts.every((a) => !('owner' in a))).toBe(true);
+    expect(extractUserState(state).accountOverrides[accounts[2].id].owner).toBe('Alex');
+
+    const parts = extractSyncedStates(state);
+    // Only the default user and the explicitly listed Alex get files; the
+    // Casey/Howard references in the account fixture normalize to Default.
+    expect(parts.map((p) => p.owner)).toEqual(['Default', 'Alex']);
+    const partFor = (owner: string) => parts.find((p) => p.owner === owner)!.state;
+
+    expect(partFor('Default').accounts.map((a) => a.id).sort()).toEqual(
+      [accounts[0].id, accounts[1].id, accounts[3].id, accounts[4].id].sort()
+    );
+    expect(partFor('Alex').accounts.map((a) => a.id)).toEqual([accounts[2].id]);
+    for (const part of parts) {
+      expect(part.state.accounts.every((a) => !('owner' in a))).toBe(true);
+      const ids = new Set(part.state.accounts.map((a) => a.id));
+      expect(part.state.transactions.every((t) => ids.has(t.accountId))).toBe(true);
+      expect((part.state.pendingTransactions || []).every((t) => ids.has(t.accountId))).toBe(true);
+    }
+    // Pending demo tx belongs to the credit card (index 3, normalized to Default).
+    expect(partFor('Default').pendingTransactions).toHaveLength(1);
+
+    // Snapshot owner fields are preserved even though partitioning normalizes.
+    expect(partFor('Default').snapshots.some((s) => s.owner === 'Casey')).toBe(true);
+    expect(partFor('Default').snapshots.some((s) => s.owner === undefined)).toBe(true);
+    expect(partFor('Default').propertyValues).toEqual({
+      manual_casey_home: valuation(100),
+      manual_howard_home: valuation(200),
+      unknown_manual: valuation(300),
+    });
+    expect(partFor('Alex').propertyValues).toEqual({});
+
+    // Merge + compose restores owners from user.json overrides, normalized to
+    // the resolved owners (Default + explicit Alex).
+    const composed = composeAppState(mergeSyncedStates(parts), extractUserState(state));
+    accounts.forEach((acc, i) => {
+      expect(composed.accounts.find((a) => a.id === acc.id)?.owner).toBe(
+        ownersByIndex[i] === 'Alex' ? 'Alex' : 'Default'
+      );
+    });
+    expect(composed.accounts.find((a) => a.id === 'manual_casey_home')?.owner).toBe('Default');
+    expect(composed.transactions).toHaveLength(state.transactions.length);
+    expect(composed.pendingTransactions).toHaveLength(state.pendingTransactions.length);
+    expect(composed.snapshots.some((s) => s.owner === 'Casey')).toBe(true);
+    expect(composed.snapshots.some((s) => s.owner === undefined)).toBe(true);
+    expect(Object.keys(composed.propertyValues || {}).sort()).toEqual([
+      'manual_casey_home',
+      'manual_howard_home',
+      'unknown_manual',
+    ]);
+  });
+
+  it('normalizes legacy in-file owners to Default when user.json has no override or explicit owner', () => {
+    const demo = createDemoState(new Date('2026-06-15T12:00:00Z'));
+    const legacySynced = {
+      ...extractSyncedState(demo),
+      accounts: demo.accounts.map((a, i) => (i === 0 ? { ...a, owner: 'Casey' } : a)),
+    };
+    const user = { ...extractUserState(demo), owners: undefined, accountOverrides: {} };
+    const composed = composeAppState(legacySynced, user);
+    expect(composed.accounts.find((a) => a.id === demo.accounts[0].id)?.owner).toBe('Default');
+    expect(composed.accounts.find((a) => a.id === demo.accounts[1].id)?.owner).toBe('Default');
+  });
+
+  it('splitSyncedState partitions by explicit owners and normalizes referenced non-owners to Default', () => {
+    const demo = createDemoState(new Date('2026-06-15T12:00:00Z'));
+    const parts = splitSyncedState(extractSyncedState(demo), {
+      owners: [],
+      // Casey is not an explicit owner, so this reference is not discovered
+      // as a user; the account lands in the Default part.
+      accountOverrides: { [demo.accounts[0].id]: { owner: 'Casey' } },
+      manualAccounts: [],
+    });
+    expect(parts.map((p) => p.owner)).toEqual(['Default']);
+    const defaults = parts[0].state;
+    expect(defaults.accounts.map((a) => a.id)).toContain(demo.accounts[0].id);
+    expect(defaults.accounts.map((a) => a.id)).toContain(demo.accounts[1].id);
+  });
+
+  it('scripts mirror: splits per owner, strips owner, and merges back with file ownership', () => {
+    const tx = (id: string, accountId: string) => ({
+      ...makeTx(id, -10, 'dining', 'Coffee', '2026-06-15', 1),
+      accountId,
+      accountName: 'Account',
+      pending: false,
+    });
+    const baseAccount = {
+      name: 'Account',
+      institution: 'Bank',
+      currency: 'USD',
+      balance: 100,
+      balanceDate: 1700000000,
+      type: 'checking',
+    };
+    const synced: PersistedSyncedState = {
+      version: 1,
+      revision: 7,
+      demoMode: false,
+      lastSyncedAt: 1700000000,
+      syncErrors: [],
+      accounts: [
+        { ...baseAccount, id: 'h1', owner: 'Howard' },
+        // Legacy in-file owner, no override in user.json.
+        { ...baseAccount, id: 'c1', owner: 'Casey' },
+        { ...baseAccount, id: 'a1', owner: 'Alex' },
+      ],
+      transactions: [tx('t_h', 'h1'), tx('t_c', 'c1')],
+      pendingTransactions: [],
+      snapshots: [
+        { date: '2026-06-01', assets: 1, liabilities: 0, netWorth: 1, source: 'sync', owner: 'Casey' },
+        { date: '2026-05-01', assets: 2, liabilities: 0, netWorth: 2, source: 'sync' },
+      ],
+      propertyValues: { m_casey: valuation(100), mystery: valuation(200) },
+    };
+    const userHint = {
+      version: 1,
+      owners: ['Alex'],
+      accountOverrides: { h1: { owner: 'Howard' } },
+      manualAccounts: [{ ...baseAccount, id: 'm_casey', owner: 'Casey', isManual: true }],
+    };
+
+    const parts = splitPersistedSyncedState(synced, userHint);
+    const partFor = (owner: string) => parts.find((p) => p.owner === owner)!.state;
+    // Howard/Casey are not explicit owners, so h1/c1 normalize to Default;
+    // only Alex (explicit in user.json) gets a separate part.
+    expect(parts.map((p) => p.owner)).toEqual(['Default', 'Alex']);
+    expect(partFor('Default').accounts.map((a) => a.id)).toEqual(['h1', 'c1']);
+    expect(partFor('Default').accounts.every((a) => !('owner' in a))).toBe(true);
+    expect(partFor('Alex').accounts.map((a) => a.id)).toEqual(['a1']);
+    expect(partFor('Default').transactions.map((t) => t.id)).toEqual(['t_h', 't_c']);
+    expect(partFor('Default').snapshots.some((s) => s.owner === undefined)).toBe(true);
+    expect(partFor('Default').snapshots.some((s) => s.owner === 'Casey')).toBe(true);
+    expect(partFor('Default').propertyValues).toEqual({
+      m_casey: valuation(100),
+      mystery: valuation(200),
+    });
+
+    const merged = mergePersistedSyncedStates(parts);
+    expect(merged.revision).toBeUndefined();
+    expect(merged.accounts.find((a) => a.id === 'c1')?.owner).toBe('Default');
+    expect(merged.accounts.find((a) => a.id === 'a1')?.owner).toBe('Alex');
+    expect(merged.accounts.find((a) => a.id === 'h1')?.owner).toBe('Default');
+    expect(merged.transactions).toHaveLength(2);
+  });
+
+  // Integration: fetchServerState resolves owners from user.json, pulls each
+  // synced-<owner>.json, and only falls back to legacy synced.json when no
+  // per-owner files exist.
+  const stubGitHubFiles = (files: Record<string, unknown>) => {
+    vi.stubGlobal('localStorage', {
+      getItem: () => JSON.stringify({ repo: 'o/r', branch: 'data', token: 'tok' }),
+      setItem: () => {},
+      removeItem: () => {},
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const file = decodeURIComponent(new URL(url).pathname).split('/contents/')[1];
+        const data = files[file];
+        if (!data) return new Response('Not Found', { status: 404 });
+        return new Response(
+          JSON.stringify({
+            content: Buffer.from(JSON.stringify(data), 'utf-8').toString('base64'),
+            sha: `sha-${file}`,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      })
+    );
+  };
+
+  it('fetchServerState prefers per-owner synced files and sums their revisions', async () => {
+    const demo = createDemoState(new Date('2026-06-15T12:00:00Z'));
+    const caseyAcc = { ...demo.accounts[0], owner: 'Casey' };
+    const howardAcc = { ...demo.accounts[1], owner: 'Howard' };
+    const state = { ...demo, accounts: [caseyAcc, howardAcc] };
+    // Alex is explicit in user.json; Casey/Howard references in overrides are
+    // not discovered as owners and normalize to Default on compose.
+    const user = { ...extractUserState(state), revision: 9, owners: ['Alex'] };
+    const synced = extractSyncedState(state);
+    stubGitHubFiles({
+      'user.json': user,
+      'synced-default.json': { ...synced, revision: 3, snapshots: [] },
+      'synced-alex.json': {
+        ...synced,
+        revision: 4,
+        accounts: [],
+        transactions: [],
+        pendingTransactions: [],
+        snapshots: [],
+      },
+      // Stale legacy file must be ignored once per-owner files exist.
+      'synced.json': {
+        ...synced,
+        revision: 99,
+        accounts: [{ ...caseyAcc, id: 'legacy_only', owner: undefined }],
+        transactions: [],
+        pendingTransactions: [],
+      },
+    });
+    try {
+      const res = await fetchServerState();
+      expect(res.exists).toBe(true);
+      expect(res.revision).toBe(9);
+      expect(res.syncedRevision).toBe(7);
+      expect(res.state?.accounts.map((a) => a.id).sort()).toEqual(
+        [caseyAcc.id, howardAcc.id].sort()
+      );
+      expect(res.state?.accounts.find((a) => a.id === caseyAcc.id)?.owner).toBe('Default');
+      expect(res.state?.accounts.find((a) => a.id === howardAcc.id)?.owner).toBe('Default');
+      expect(res.state?.accounts.some((a) => a.id === 'legacy_only')).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('fetchServerState falls back to legacy synced.json when no per-owner files exist', async () => {
+    const demo = createDemoState(new Date('2026-06-15T12:00:00Z'));
+    const legacyAccount = { ...demo.accounts[0], owner: 'Casey' };
+    const user = { ...extractUserState(demo), accountOverrides: {}, revision: 2 };
+    stubGitHubFiles({
+      'user.json': user,
+      'synced.json': {
+        version: 1,
+        revision: 11,
+        demoMode: false,
+        lastSyncedAt: 123,
+        syncErrors: [],
+        accounts: [{ ...legacyAccount }],
+        transactions: demo.transactions.filter((t) => t.accountId === legacyAccount.id),
+        pendingTransactions: [],
+        snapshots: [],
+      },
+    });
+    try {
+      const res = await fetchServerState();
+      expect(res.exists).toBe(true);
+      expect(res.syncedRevision).toBe(11);
+      // Legacy Casey in-file owner normalizes to Default (Casey is not an
+      // explicit owner in user.json).
+      expect(res.state?.accounts.find((a) => a.id === legacyAccount.id)?.owner).toBe('Default');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

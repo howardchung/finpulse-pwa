@@ -10,14 +10,8 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import {
-  ArrowDownRight,
-  ArrowUpRight,
-  Receipt,
-  TrendingUp,
-  Wallet,
-} from 'lucide-react';
-import type { AppState } from '../types';
+import { ArrowDownRight, ArrowUpRight, Receipt, TrendingUp } from 'lucide-react';
+import type { Account, AccountType, AppState } from '../types';
 import {
   aggregateByCategory,
   buildNetWorthSeries,
@@ -27,19 +21,39 @@ import {
   summarizeCashFlow,
 } from '../lib/analytics';
 import { formatCurrency, formatPercent, formatSignedCurrency } from '../lib/format';
+import { AccountsSection } from './AccountsSection';
 
 interface DashboardViewProps {
   state: AppState;
+  allAccounts: Account[];
+  ownerOptions: string[];
   selectedOwner: string;
   onNavigate: (tab: string) => void;
   onOpenSync: () => void;
+  onUpdateAccountType: (accountId: string, type: AccountType) => void;
+  onUpdateAccountOwner: (accountId: string, owner: string) => void;
+  onAddOwner: (name: string) => boolean;
+  onAddManualAccount: (account: Omit<Account, 'id' | 'balanceDate' | 'isManual'>) => void;
+  onUpdateManualAccount: (
+    accountId: string,
+    patch: Partial<Pick<Account, 'name' | 'balance' | 'propertyMeta'>>
+  ) => void;
+  onDeleteManualAccount: (accountId: string) => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   state,
+  allAccounts,
+  ownerOptions,
   selectedOwner,
   onNavigate,
   onOpenSync,
+  onUpdateAccountType,
+  onUpdateAccountOwner,
+  onAddOwner,
+  onAddManualAccount,
+  onUpdateManualAccount,
+  onDeleteManualAccount,
 }) => {
   const nw = useMemo(() => computeCurrentNetWorth(state.accounts), [state.accounts]);
 
@@ -67,12 +81,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return { diff, pct };
   }, [nwSeries, nw.netWorth]);
 
-  const cashFlow6m = useMemo(
-    () => computeMonthlyCashFlow(state.transactions, state.categories, 6),
+  // YTD monthly series: January through the current month of this year.
+  const cashFlowYtd = useMemo(
+    () =>
+      computeMonthlyCashFlow(
+        state.transactions,
+        state.categories,
+        new Date().getMonth() + 1
+      ),
     [state.transactions, state.categories]
   );
 
-  const currentMonthCF = cashFlow6m[cashFlow6m.length - 1] || {
+  const currentMonthCF = cashFlowYtd[cashFlowYtd.length - 1] || {
     income: 0,
     spend: 0,
     net: 0,
@@ -88,8 +108,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     };
   }, [state.transactions, state.categories]);
 
-  const monthSpendCats = useMemo(() => {
-    const txs = filterTransactionsByTimeframe(state.transactions, '3m');
+  const ytdSpendCats = useMemo(() => {
+    const txs = filterTransactionsByTimeframe(state.transactions, 'ytd');
     return aggregateByCategory(txs, state.categories, 'expense').slice(0, 5);
   }, [state.transactions, state.categories]);
 
@@ -221,7 +241,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="card-header">
             <div>
               <h3 className="card-title">Monthly Income vs. Spend</h3>
-              <p className="card-subtitle">Last 6 months (excluding internal transfers)</p>
+              <p className="card-subtitle">
+                YTD {ytdSummary.year} (excluding internal transfers)
+              </p>
             </div>
             <button className="btn btn-sm" onClick={() => onNavigate('cashflow')}>
               Cash Flow
@@ -229,7 +251,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <div style={{ width: '100%', height: 220 }}>
             <ResponsiveContainer>
-              <BarChart data={cashFlow6m}>
+              <BarChart data={cashFlowYtd}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                 <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} />
                 <YAxis tickFormatter={(v) => `$${Math.round(v / 1000)}k`} tick={{ fontSize: 11, fill: '#64748b' }} width={52} />
@@ -242,7 +264,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
-      {/* Bottom Row: Connected Accounts + Top Categories + Recent Transactions */}
+      {/* Bottom Row: Recent Transactions + Top Spending (YTD) */}
       <div className="grid-3-2">
         <div className="card">
           <div className="card-header">
@@ -320,46 +342,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="card">
             <div className="card-header">
               <div>
-                <h3 className="card-title">Connected Accounts</h3>
-                <p className="card-subtitle">{state.accounts.length} accounts</p>
-              </div>
-              <button className="btn btn-sm" onClick={onOpenSync}>
-                <Wallet size={13} /> Sync
-              </button>
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {state.accounts.map((acc) => {
-                const isNeg = acc.balance < 0 || acc.type === 'credit' || acc.type === 'loan';
-                return (
-                  <div
-                    key={acc.id}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      paddingBottom: 10,
-                      borderBottom: '1px solid var(--border)',
-                    }}
-                  >
-                    <div>
-                      <div style={{ fontWeight: 600, fontSize: 13 }}>{acc.name}</div>
-                      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                        {acc.institution} · {acc.type}
-                      </div>
-                    </div>
-                    <div className={`num ${isNeg ? 'text-rose' : ''}`} style={{ fontWeight: 700, fontSize: 14 }}>
-                      {formatCurrency(acc.balance)}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="card">
-            <div className="card-header">
-              <div>
-                <h3 className="card-title">Top Spending (3M)</h3>
+                <h3 className="card-title">Top Spending (YTD)</h3>
                 <p className="card-subtitle">By category</p>
               </div>
               <button className="btn btn-sm" onClick={() => onNavigate('breakdown')}>
@@ -367,7 +350,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </button>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              {monthSpendCats.map((cat) => (
+              {ytdSpendCats.map((cat) => (
                 <div key={cat.categoryId}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 4 }}>
                     <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 500 }}>
@@ -393,6 +376,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
       </div>
+
+      <AccountsSection
+        state={state}
+        allAccounts={allAccounts}
+        ownerOptions={ownerOptions}
+        selectedOwner={selectedOwner}
+        onOpenSync={onOpenSync}
+        onUpdateAccountType={onUpdateAccountType}
+        onUpdateAccountOwner={onUpdateAccountOwner}
+        onAddOwner={onAddOwner}
+        onAddManualAccount={onAddManualAccount}
+        onUpdateManualAccount={onUpdateManualAccount}
+        onDeleteManualAccount={onDeleteManualAccount}
+      />
     </>
   );
 };

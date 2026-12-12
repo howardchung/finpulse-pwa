@@ -65,7 +65,7 @@ export interface UrlGitHubParams {
  * and returns cleaned search/hash strings with the secret stripped.
  * Supports:
  * - ?token=github_pat_... (or ?gh_token=...)
- * - #/dashboard?owner=Casey&token=github_pat_...
+ * - #/dashboard?owner=Alex&token=github_pat_...
  * - #token=github_pat_...
  */
 export function extractGitHubConfigFromUrl(search: string, hash: string): UrlGitHubParams {
@@ -222,6 +222,7 @@ function githubHeaders(token: string): Record<string, string> {
   };
 }
 
+/** Legacy combined synced file, read only as a migration fallback. Per-owner files are `synced-<owner>.json` (see `syncedFileForOwner` in stateSplit). */
 export const SYNCED_DATA_FILE = 'synced.json';
 export const USER_DATA_FILE = 'user.json';
 

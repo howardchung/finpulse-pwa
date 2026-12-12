@@ -15,6 +15,93 @@ import { DEFAULT_TAX_CONFIG } from './tax';
 import { applyPropertyValuation } from './property';
 
 /**
+ * The default user: always present, always first (hence the fallback owner
+ * for anything without a recognized owner), with its own per-owner synced
+ * file (`synced-default.json`). Additional/future owners must be listed
+ * explicitly in `user.json`'s `owners` — see `resolveSyncedOwners`.
+ */
+export const DEFAULT_OWNER = 'Default';
+export const DEFAULT_OWNERS = [DEFAULT_OWNER];
+
+/** Lowercase, filename-safe slug for an owner name, e.g. "Alex Smith" -> "alex-smith". */
+export function slugifyOwner(owner: string): string {
+  const slug = owner
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return slug || 'owner';
+}
+
+/** Per-owner synced data file on the GitHub `data` branch, e.g. `synced-default.json`. */
+export function syncedFileForOwner(owner: string): string {
+  return `synced-${slugifyOwner(owner)}.json`;
+}
+
+/**
+ * Resolves the ordered owner list that gets per-owner synced files: the
+ * default user first (it is the fallback owner for anything without a
+ * recognized owner), then any additional owners explicitly listed in
+ * `user.json`'s `owners`. Owners merely referenced by account overrides,
+ * manual accounts, or legacy synced accounts/snapshots are intentionally
+ * NOT discovered here; `normalizeSyncedOwner` maps such references to the
+ * default owner. Account ownership itself lives only in `user.json` (see
+ * `extractSyncedState`).
+ */
+export function resolveSyncedOwners(
+  user?: Pick<UserState, 'owners'> | null
+): string[] {
+  const seen = new Set<string>();
+  const owners: string[] = [];
+  const add = (owner?: string | null) => {
+    const trimmed = owner?.trim();
+    // De-duplicated case-insensitively (owner slugs are lowercased, so
+    // "Alex"/"alex" would collide on the same synced file); "All" is the
+    // reserved combined-view pseudo-owner, never a real user.
+    if (!trimmed || trimmed.toLowerCase() === 'all') return;
+    const key = trimmed.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      owners.push(trimmed);
+    }
+  };
+  DEFAULT_OWNERS.forEach(add);
+  (user?.owners || []).forEach(add);
+  return owners;
+}
+
+/**
+ * Normalizes a persisted `owners` list for `user.json`: trims entries, drops
+ * empties and the reserved "All" pseudo-owner, and de-duplicates
+ * case-insensitively (first spelling wins). The default user is not included
+ * here — `resolveSyncedOwners` always adds it.
+ */
+export function normalizeOwners(
+  owners?: Array<string | null | undefined> | null
+): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const owner of owners || []) {
+    const trimmed = owner?.trim();
+    if (!trimmed || trimmed.toLowerCase() === 'all') continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(trimmed);
+  }
+  return result;
+}
+
+/** Returns `owner` when it is one of the resolved owners, else the default (first) owner. */
+export function normalizeSyncedOwner(
+  owner: string | undefined | null,
+  owners: readonly string[]
+): string {
+  const trimmed = owner?.trim();
+  return trimmed && owners.includes(trimmed) ? trimmed : owners[0] || DEFAULT_OWNER;
+}
+
+/**
  * Extracts a `txId -> categoryId` map from `state.categoryOverrides` plus any
  * legacy inline `tx.manualCategory === true` flags on transactions.
  */
@@ -118,7 +205,7 @@ export function extractUserState(state: AppState): UserState {
     if (!acc.isManual) {
       accountOverrides[acc.id] = {
         type: acc.type,
-        owner: acc.owner || 'Howard',
+        owner: acc.owner || DEFAULT_OWNER,
       };
     }
   }
@@ -128,7 +215,7 @@ export function extractUserState(state: AppState): UserState {
   return {
     version: state.version || 1,
     backgroundSyncEnabled: state.backgroundSyncEnabled,
-    owners: state.owners,
+    owners: state.owners ? normalizeOwners(state.owners) : undefined,
     categories: Array.isArray(state.categories) && state.categories.length > 0
       ? state.categories
       : DEFAULT_CATEGORIES,
@@ -148,13 +235,22 @@ export function extractUserState(state: AppState): UserState {
 }
 
 /**
- * Extracts the SimpleFIN-synced subset (`synced.json`) from a full `AppState`.
+ * Extracts the SimpleFIN-synced subset from a full `AppState` (stored per
+ * owner in `synced-<owner>.json` files — see `splitSyncedState`). Account
+ * ownership is stored exclusively in `user.json` (`accountOverrides` for
+ * synced accounts, `manualAccounts[].owner` for manual ones), so synced
+ * accounts carry no `owner` here; use `extractUserState` for ownership.
  */
 export function extractSyncedState(state: AppState): SyncedState {
-  const syncedAccounts = (state.accounts || []).filter((a) => !a.isManual);
+  const stripOwner = (acc: Account): Account => {
+    const copy = { ...acc };
+    delete copy.owner;
+    return copy;
+  };
+  const syncedAccounts = (state.accounts || []).filter((a) => !a.isManual).map(stripOwner);
   const syncedSnapshots = (state.snapshots || []).filter((s) => s.source !== 'manual');
-  // Pending transactions are filtered out of the main list saved to
-  // synced.json and stored in their own `pendingTransactions` list. Legacy
+  // Pending transactions are filtered out of the main list saved to the
+  // per-owner synced files and stored in their own `pendingTransactions` list. Legacy
   // pending entries intermixed in `state.transactions` are migrated too.
   const { transactions: posted, pendingTransactions } = splitPendingTransactions(
     state.transactions || [],
@@ -179,9 +275,163 @@ export function extractSyncedState(state: AppState): SyncedState {
   };
 }
 
+export interface OwnerSyncedPart {
+  owner: string;
+  state: SyncedState;
+}
+
+/**
+ * Partitions one combined `SyncedState` into per-owner parts (one
+ * `synced-<owner>.json` file each), based on ownership recorded in
+ * `user.json`. Synced accounts are by `accountOverrides[accountId].owner`
+ * (falling back to a legacy in-file `owner`, then the default owner);
+ * transactions follow their account; snapshots follow their own `owner`
+ * (legacy household snapshots with no owner stay ownerless in the default
+ * owner's file); King County `propertyValues` follow the manual account's
+ * owner in `user.json`. Account copies have `owner` stripped — ownership
+ * lives in `user.json`, and the file an account sits in is derived from it.
+ * Every resolved owner gets a part, even when empty, so a future owner's
+ * file is created on the next refresh after they are added to `user.json`.
+ */
+export function splitSyncedState(
+  synced: SyncedState,
+  user?: Pick<UserState, 'owners' | 'accountOverrides' | 'manualAccounts'> | null
+): OwnerSyncedPart[] {
+  const syncedAccounts = (synced.accounts || []).filter((a) => !a.isManual);
+  const owners = resolveSyncedOwners(user);
+  const defaultOwner = owners[0] || DEFAULT_OWNER;
+  const normalizeOwner = (owner?: string | null) => normalizeSyncedOwner(owner, owners);
+
+  const partsByOwner = new Map<string, SyncedState>();
+  const partFor = (owner: string): SyncedState => {
+    let part = partsByOwner.get(owner);
+    if (!part) {
+      part = {
+        version: synced.version || 1,
+        revision: synced.revision,
+        demoMode: Boolean(synced.demoMode),
+        lastSyncedAt: synced.lastSyncedAt ?? null,
+        syncErrors: [...(synced.syncErrors || [])],
+        accounts: [],
+        transactions: [],
+        pendingTransactions: [],
+        snapshots: [],
+        propertyValues: {},
+      };
+      partsByOwner.set(owner, part);
+    }
+    return part;
+  };
+  owners.forEach((owner) => partFor(owner));
+
+  const ownerByAccountId = new Map<string, string>();
+  for (const acc of syncedAccounts) {
+    // Owners not in the resolved list (e.g. legacy Howard/Casey references in
+    // overrides or in-file owners) normalize to the default owner.
+    const owner = normalizeOwner(user?.accountOverrides?.[acc.id]?.owner || acc.owner);
+    ownerByAccountId.set(acc.id, owner);
+    const copy = { ...acc };
+    delete copy.owner;
+    partFor(owner).accounts.push(copy);
+  }
+
+  const ownerForTx = (tx: Transaction): string =>
+    ownerByAccountId.get(tx.accountId) || defaultOwner;
+  for (const tx of synced.transactions || []) {
+    partFor(ownerForTx(tx)).transactions.push({ ...tx });
+  }
+  for (const tx of synced.pendingTransactions || []) {
+    partFor(ownerForTx(tx)).pendingTransactions!.push({ ...tx });
+  }
+
+  for (const snap of synced.snapshots || []) {
+    // Partitioned by (normalized) owner; the snapshot's own `owner` field is
+    // preserved so historical per-owner series (e.g. legacy Howard/Casey
+    // snapshots) still sum correctly in the "All" view.
+    partFor(normalizeOwner(snap.owner)).snapshots.push({ ...snap });
+  }
+
+  const ownerByManualId = new Map<string, string>();
+  for (const acc of user?.manualAccounts || []) {
+    ownerByManualId.set(acc.id, normalizeOwner(acc.owner));
+  }
+  for (const [accountId, valuation] of Object.entries(synced.propertyValues || {})) {
+    partFor(ownerByManualId.get(accountId) || defaultOwner).propertyValues![accountId] =
+      valuation;
+  }
+
+  return owners.map((owner) => ({ owner, state: partsByOwner.get(owner)! }));
+}
+
+/**
+ * Merges per-owner synced parts back into one combined `SyncedState`.
+ * Accounts that carry no `owner` (the normal case for per-owner files) are
+ * assigned their file's owner; an explicit in-file `owner` (legacy files)
+ * is kept. `composeAppState` still overlays `user.json` ownership on top.
+ */
+export function mergeSyncedStates(parts: OwnerSyncedPart[]): SyncedState {
+  const accounts: Account[] = [];
+  const seenAccounts = new Set<string>();
+  const transactions: Transaction[] = [];
+  const seenTxs = new Set<string>();
+  const pendingTransactions: Transaction[] = [];
+  const seenPending = new Set<string>();
+  const snapshots: NetWorthSnapshot[] = [];
+  const propertyValues: SyncedState['propertyValues'] = {};
+  const syncErrors: string[] = [];
+  let version = 1;
+  let lastSyncedAt: number | null = null;
+
+  for (const part of parts) {
+    const s = part.state;
+    version = Math.max(version, s.version || 1);
+    if (typeof s.lastSyncedAt === 'number') {
+      lastSyncedAt = Math.max(lastSyncedAt ?? 0, s.lastSyncedAt);
+    }
+    for (const err of s.syncErrors || []) {
+      if (!syncErrors.includes(err)) syncErrors.push(err);
+    }
+    for (const acc of s.accounts || []) {
+      if (seenAccounts.has(acc.id)) continue;
+      seenAccounts.add(acc.id);
+      accounts.push(acc.owner ? { ...acc } : { ...acc, owner: part.owner });
+    }
+    for (const tx of s.transactions || []) {
+      if (seenTxs.has(tx.id)) continue;
+      seenTxs.add(tx.id);
+      transactions.push(tx);
+    }
+    for (const tx of s.pendingTransactions || []) {
+      if (seenPending.has(tx.id)) continue;
+      seenPending.add(tx.id);
+      pendingTransactions.push(tx);
+    }
+    snapshots.push(...(s.snapshots || []));
+    Object.assign(propertyValues, s.propertyValues || {});
+  }
+
+  return {
+    version,
+    demoMode: parts.some((p) => p.state.demoMode),
+    lastSyncedAt,
+    syncErrors,
+    accounts,
+    transactions,
+    pendingTransactions,
+    snapshots,
+    propertyValues,
+  };
+}
+
+/** Splits a full `AppState` into per-owner synced parts plus `user.json` ownership. */
+export function extractSyncedStates(state: AppState): OwnerSyncedPart[] {
+  return splitSyncedState(extractSyncedState(state), extractUserState(state));
+}
+
 /**
  * Composes the live `AppState` by replaying `UserState` (`user.json`) over
- * `SyncedState` (`synced.json`).
+ * `SyncedState` (merged from the per-owner `synced-<owner>.json` files, or a
+ * legacy combined `synced.json`).
  */
 export function composeAppState(
   synced: SyncedState,
@@ -196,7 +446,11 @@ export function composeAppState(
       ? user.categories
       : DEFAULT_CATEGORIES;
 
-  // Overlay user account types & owners onto synced accounts, then append manual accounts
+  // Overlay user account types & owners onto synced accounts, then append
+  // manual accounts. Owners not in the resolved list (explicit `user.json`
+  // owners plus the default user) normalize to the default owner, so legacy
+  // Howard/Casey ownership references collapse onto Default.
+  const resolvedOwners = resolveSyncedOwners(user);
   const syncedAccounts: Account[] = (synced.accounts || [])
     .filter((a) => !a.isManual)
     .map((acc) => {
@@ -204,7 +458,7 @@ export function composeAppState(
       return {
         ...acc,
         type: ov?.type || acc.type,
-        owner: ov?.owner || acc.owner || 'Howard',
+        owner: normalizeSyncedOwner(ov?.owner || acc.owner, resolvedOwners),
         isManual: false,
       };
     });
@@ -212,12 +466,16 @@ export function composeAppState(
   const manualAccounts: Account[] = (user.manualAccounts || []).map((acc) => {
     const valuation = (synced.propertyValues || {})[acc.id];
     const valued = valuation ? applyPropertyValuation(acc, valuation) : acc;
-    return { ...valued, isManual: true };
+    return {
+      ...valued,
+      owner: normalizeSyncedOwner(valued.owner, resolvedOwners),
+      isManual: true,
+    };
   });
   const accounts = [...syncedAccounts, ...manualAccounts];
 
   // Replay category overrides & rules onto synced transactions. Legacy
-  // synced.json files may still carry pending entries inside `transactions`;
+  // synced files may still carry pending entries inside `transactions`;
   // splitPendingTransactions migrates them into the separate pending list so
   // `transactions` (and therefore every total) only ever holds posted entries.
   const { transactions: postedTxs, pendingTransactions: pendingTxs } =

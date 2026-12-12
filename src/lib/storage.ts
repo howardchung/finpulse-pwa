@@ -13,7 +13,11 @@ import {
   createDefaultUserState,
   extractCategoryOverrides,
   extractUserState,
+  mergeSyncedStates,
+  resolveSyncedOwners,
   splitPendingTransactions,
+  syncedFileForOwner,
+  type OwnerSyncedPart,
 } from './stateSplit';
 
 const STORAGE_KEY = 'finpulse_pwa_state_v1';
@@ -57,44 +61,71 @@ export interface ServerStateResult {
   exists: boolean;
   state: AppState | null;
   revision?: number;
+  /**
+   * Change-detection fingerprint for the synced files (not a single file's
+   * revision): the sum of the per-owner `synced-<owner>.json` revisions, or
+   * the legacy `synced.json` revision before the split. Any owner's file
+   * being bumped by the daily refresh changes the sum.
+   */
   syncedRevision?: number;
 }
+
+const EMPTY_SYNCED_STATE: SyncedState = {
+  version: 1,
+  demoMode: false,
+  lastSyncedAt: null,
+  syncErrors: [],
+  accounts: [],
+  transactions: [],
+  pendingTransactions: [],
+  snapshots: [],
+};
 
 export async function fetchServerState(): Promise<ServerStateResult> {
   if (!isGitHubConfigured()) {
     throw new Error('GitHub sync not configured');
   }
 
-  const [syncedPull, userPull] = await Promise.all([
-    pullGitHubJson<SyncedState>(SYNCED_DATA_FILE),
-    pullGitHubJson<UserState>(USER_DATA_FILE),
-  ]);
-
-  const syncedData: SyncedState | null = syncedPull?.data ?? null;
+  // user.json first: it owns account ownership (accountOverrides/manualAccounts)
+  // and the owner list that determines which per-owner synced files exist.
+  const userPull = await pullGitHubJson<UserState>(USER_DATA_FILE);
   const userData: UserState | null = userPull?.data ?? null;
-
-  if (!syncedData && !userData) {
-    return { exists: false, state: null };
-  }
-
-  const effectiveSynced: SyncedState = syncedData ?? {
-    version: 1,
-    demoMode: false,
-    lastSyncedAt: null,
-    syncErrors: [],
-    accounts: [],
-    transactions: [],
-    pendingTransactions: [],
-    snapshots: [],
-  };
   const effectiveUser: UserState = userData ?? createDefaultUserState();
+
+  const owners = resolveSyncedOwners(effectiveUser);
+  const partPulls = await Promise.all(
+    owners.map((owner) => pullGitHubJson<SyncedState>(syncedFileForOwner(owner)))
+  );
+  const parts: OwnerSyncedPart[] = owners.flatMap((owner, i) =>
+    partPulls[i]?.data ? [{ owner, state: partPulls[i]!.data }] : []
+  );
+
+  let effectiveSynced: SyncedState;
+  let syncedRevision: number;
+  if (parts.length > 0) {
+    effectiveSynced = mergeSyncedStates(parts);
+    syncedRevision = parts.reduce(
+      (sum, part) => sum + (typeof part.state.revision === 'number' ? part.state.revision : 0),
+      0
+    );
+  } else {
+    // Pre-split deployments (or the window before the first per-owner refresh):
+    // fall back to the legacy combined synced.json, if present.
+    const legacyPull = await pullGitHubJson<SyncedState>(SYNCED_DATA_FILE);
+    if (!legacyPull?.data && !userData) {
+      return { exists: false, state: null };
+    }
+    effectiveSynced = legacyPull?.data ?? EMPTY_SYNCED_STATE;
+    syncedRevision =
+      typeof legacyPull?.data?.revision === 'number' ? legacyPull.data.revision : 0;
+  }
 
   const composed = composeAppState(effectiveSynced, effectiveUser);
   return {
     exists: true,
     state: composed,
     revision: typeof userPull?.data?.revision === 'number' ? userPull.data.revision : 0,
-    syncedRevision: typeof syncedPull?.data?.revision === 'number' ? syncedPull.data.revision : 0,
+    syncedRevision,
   };
 }
 

@@ -12,6 +12,8 @@ export interface GitHubStore {
   readonly repo: string;
   pull: () => Promise<{ state: Record<string, unknown>; sha: string } | null>;
   push: (state: Record<string, unknown>, message?: string) => Promise<void>;
+  /** Deletes the file from the branch. Returns false when it did not exist. */
+  remove: (message?: string) => Promise<boolean>;
   schedulePush: (state: Record<string, unknown>, message?: string) => void;
   flush: () => Promise<void>;
   close: () => void;
@@ -138,6 +140,35 @@ export function createGitHubStore(config: GitHubStoreConfig): GitHubStore {
     }
   }
 
+  async function remove(message = 'Remove legacy FinPulse synced.json'): Promise<boolean> {
+    if (!lastKnownSha) {
+      try {
+        await pull();
+      } catch {
+        return false;
+      }
+    }
+    if (!lastKnownSha) return false;
+
+    const res = await fetchImpl(contentsUrl(), {
+      method: 'DELETE',
+      headers: baseHeaders,
+      body: JSON.stringify({ message, sha: lastKnownSha, branch }),
+    });
+    if (res.status === 404) {
+      lastKnownSha = null;
+      return false;
+    }
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(
+        `GitHub delete failed (HTTP ${res.status}): ${text.slice(0, 200)}`
+      );
+    }
+    lastKnownSha = null;
+    return true;
+  }
+
   async function flush(): Promise<void> {
     if (debounceTimer) {
       clearTimeout(debounceTimer);
@@ -201,6 +232,7 @@ export function createGitHubStore(config: GitHubStoreConfig): GitHubStore {
     repo: config.repo,
     pull,
     push,
+    remove,
     schedulePush,
     flush,
     close,

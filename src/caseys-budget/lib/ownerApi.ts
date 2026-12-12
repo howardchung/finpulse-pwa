@@ -1,9 +1,122 @@
-import type { AppState } from '../../types';
+import type { AppState, SyncedState, UserState } from '../../types';
+import {
+  isGitHubConfigured,
+  pullGitHubJson,
+  USER_DATA_FILE,
+} from '../../lib/githubClient';
+import {
+  composeAppState,
+  createDefaultUserState,
+  syncedFileForOwner,
+} from '../../lib/stateSplit';
 import type { BudgetItem } from './sheet';
 
 export const FINPULSE_REPO = 'howardchung/finpulse-pwa';
 export const FINPULSE_BRANCH = 'data';
-export const TARGET_OWNER = 'Casey';
+
+/** Fallback owner when no `?owner=` parameter or stored preference is present. */
+export const DEFAULT_TARGET_OWNER = 'Casey';
+export const TARGET_OWNER_STORAGE_KEY = 'caseys-budget-target-owner-v1';
+
+function ownerFromParams(params: URLSearchParams): string | null {
+  const raw = params.get('owner')?.trim();
+  return raw && raw.toLowerCase() !== 'all' ? raw : null;
+}
+
+/**
+ * Resolves which owner's data Casey's Budget displays, in preference order:
+ * the `owner` URL parameter (search or hash query — persisted to
+ * localStorage so the installed PWA keeps it), the stored preference, then
+ * `DEFAULT_TARGET_OWNER` ('Casey', so no owner URL param is needed for the
+ * usual case). The reserved "All" pseudo-owner is ignored.
+ */
+export function resolveTargetOwner(): string {
+  if (typeof window === 'undefined') return DEFAULT_TARGET_OWNER;
+
+  let owner: string | null = null;
+  try {
+    owner = ownerFromParams(new URLSearchParams(window.location.search));
+  } catch {
+    // ignore malformed search string
+  }
+  if (!owner && window.location.hash.includes('?')) {
+    try {
+      owner = ownerFromParams(
+        new URLSearchParams(window.location.hash.split('?').slice(1).join('?'))
+      );
+    } catch {
+      // ignore malformed hash
+    }
+  }
+
+  try {
+    if (owner) {
+      window.localStorage.setItem(TARGET_OWNER_STORAGE_KEY, owner);
+      return owner;
+    }
+    const stored = window.localStorage.getItem(TARGET_OWNER_STORAGE_KEY)?.trim();
+    if (stored && stored.toLowerCase() !== 'all') return stored;
+  } catch {
+    if (owner) return owner;
+  }
+  return owner || DEFAULT_TARGET_OWNER;
+}
+
+/**
+ * Scoped data loader for the standalone Casey's Budget entry: pulls only
+ * `user.json` (ownership/categories/rules) and the target owner's
+ * `synced-<owner>.json` from the GitHub data branch, composes them into an
+ * `AppState`, and filters it down to the target owner's accounts and their
+ * transactions. Other owners' synced files are never fetched.
+ */
+export async function fetchTargetOwnerState(targetOwner: string): Promise<AppState> {
+  if (!isGitHubConfigured()) {
+    throw new Error('GitHub data connection is not configured.');
+  }
+  const owner = targetOwner.trim() || DEFAULT_TARGET_OWNER;
+
+  const [userPull, syncedPull] = await Promise.all([
+    pullGitHubJson<UserState>(USER_DATA_FILE),
+    pullGitHubJson<SyncedState>(syncedFileForOwner(owner)),
+  ]);
+
+  const user: UserState = userPull?.data ?? createDefaultUserState();
+  const synced: SyncedState = syncedPull?.data ?? {
+    version: 1,
+    demoMode: false,
+    lastSyncedAt: null,
+    syncErrors: [],
+    accounts: [],
+    transactions: [],
+    pendingTransactions: [],
+    snapshots: [],
+  };
+
+  // Accounts in per-owner files carry no owner; stamp the file's owner so
+  // compose (which only recognizes owners listed in user.json plus the
+  // default user) keeps this target owner instead of normalizing to Default.
+  const annotated: SyncedState = {
+    ...synced,
+    accounts: (synced.accounts || []).map((a) => (a.owner ? { ...a } : { ...a, owner })),
+  };
+  const composed = composeAppState(annotated, {
+    ...user,
+    owners: [...(user.owners || []), owner],
+  });
+
+  const accounts = composed.accounts.filter(
+    (a) => (a.owner || '').trim().toLowerCase() === owner.toLowerCase()
+  );
+  const accountIds = new Set(accounts.map((a) => a.id));
+  return {
+    ...composed,
+    accounts,
+    transactions: composed.transactions.filter((t) => accountIds.has(t.accountId)),
+    pendingTransactions: (composed.pendingTransactions || []).filter((t) =>
+      accountIds.has(t.accountId)
+    ),
+  };
+}
 
 export interface FinpulseCategory {
   id: string;
@@ -23,7 +136,7 @@ export interface FinpulseState {
 
 export function buildOwnerFinanceDataFromAppState(
   state: AppState,
-  ownerName = TARGET_OWNER
+  ownerName = DEFAULT_TARGET_OWNER
 ): OwnerFinanceData {
   return parseFinpulseStateForOwner(
     {
@@ -37,7 +150,7 @@ export function buildOwnerFinanceDataFromAppState(
         balance: a.balance,
         availableBalance: a.availableBalance ?? a.balance,
         balanceDate: a.balanceDate,
-        owner: a.owner || 'Howard',
+        owner: a.owner || 'Default',
       })),
       transactions: state.transactions.map((t) => ({
         id: t.id,
@@ -64,7 +177,7 @@ export function buildOwnerFinanceDataFromAppState(
 
 export function parseFinpulseStateForOwner(
   state: FinpulseState,
-  ownerName = TARGET_OWNER
+  ownerName = DEFAULT_TARGET_OWNER
 ): OwnerFinanceData {
   const target = ownerName.trim().toLowerCase();
   const allAccounts = Array.isArray(state.accounts) ? state.accounts : [];

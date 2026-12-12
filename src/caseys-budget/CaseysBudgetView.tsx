@@ -37,7 +37,6 @@ import {
   extractAccountBalances,
   FINPULSE_BRANCH,
   FINPULSE_REPO,
-  TARGET_OWNER,
 } from './lib/ownerApi';
 import {
   fetchWishlistData,
@@ -54,6 +53,8 @@ import './caseys-budget.css';
 interface CaseysBudgetViewProps {
   state: AppState;
   isOffline: boolean;
+  /** Owner whose accounts/transactions this view displays (parameterized; see `resolveTargetOwner`). */
+  targetOwner: string;
   onPullFromGitHub: () => Promise<void>;
 }
 
@@ -76,6 +77,7 @@ function scrollToSection(id: string): void {
 export const CaseysBudgetView: React.FC<CaseysBudgetViewProps> = ({
   state,
   isOffline,
+  targetOwner,
   onPullFromGitHub,
 }) => {
   const [data, setData] = useState<BudgetData | null>(() => loadCachedBudgetData());
@@ -123,8 +125,8 @@ export const CaseysBudgetView: React.FC<CaseysBudgetViewProps> = ({
 
   const hasBankData = Boolean(githubToken) && !state.demoMode;
   const ownerData = useMemo(
-    () => (hasBankData ? buildOwnerFinanceDataFromAppState(state, TARGET_OWNER) : null),
-    [hasBankData, state]
+    () => (hasBankData ? buildOwnerFinanceDataFromAppState(state, targetOwner) : null),
+    [hasBankData, state, targetOwner]
   );
 
   const now = new Date();

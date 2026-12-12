@@ -30,7 +30,7 @@ import {
 } from './lib/storage';
 import { createDemoState } from './lib/demoData';
 import { hydrateGitHubConfigFromLocation } from './lib/githubClient';
-import { extractCategoryOverrides, replayCategorization, applyOwnerCategoryBudgets, getOwnerTaxConfig, getOwnerProjectionConfig } from './lib/stateSplit';
+import { DEFAULT_OWNER, DEFAULT_OWNERS, extractCategoryOverrides, normalizeOwners, replayCategorization, applyOwnerCategoryBudgets, getOwnerTaxConfig, getOwnerProjectionConfig } from './lib/stateSplit';
 import type { NetWorthProjectionConfig } from './lib/projection';
 import { formatRelativeTime } from './lib/format';
 import { DashboardView } from './components/DashboardView';
@@ -43,7 +43,12 @@ import { CategoriesView } from './components/CategoriesView';
 import { FutureNetWorthView } from './components/FutureNetWorthView';
 import { SimpleFinModal } from './components/SimpleFinModal';
 import { ExportModal } from './components/ExportModal';
-import { CaseysBudgetView } from './caseys-budget/CaseysBudgetView';
+
+// Lazy-loaded so the FinPulse bundle excludes Casey's Budget (which also has
+// its own standalone entry in src/caseys-budget/main.tsx).
+const CaseysBudgetView = React.lazy(() =>
+  import('./caseys-budget/CaseysBudgetView').then((m) => ({ default: m.CaseysBudgetView }))
+);
 
 type TabKey =
   | 'dashboard'
@@ -75,8 +80,11 @@ function isCaseysBudgetPath(): boolean {
 
 // Builds the Casey's Budget URL, forwarding any GitHub sync params from the
 // query string or hash so the link works as a plain <a href> (openable in a
-// new tab via right-click / Ctrl-Cmd-click / middle-click).
-function caseysBudgetHref(): string {
+// new tab via right-click / Ctrl-Cmd-click / middle-click). The currently
+// selected owner (unless "All") is forwarded as `owner` so the standalone
+// Casey app targets the same user; an `owner` already present in the current
+// URL is preserved when the selection is "All".
+function caseysBudgetHref(selectedOwner: string): string {
   if (typeof window === 'undefined') return '/caseys-budget/';
   const existingHash = window.location.hash.replace(/^#\/?/, '');
   const existingQuery = existingHash.includes('?') ? existingHash.split('?')[1] : '';
@@ -87,6 +95,11 @@ function caseysBudgetHref(): string {
     const val = searchParams.get(key) || existingParams.get(key);
     if (val) forward.set(key, val);
   }
+  const owner =
+    selectedOwner && selectedOwner !== 'All'
+      ? selectedOwner
+      : searchParams.get('owner') || existingParams.get('owner');
+  if (owner) forward.set('owner', owner);
   const qs = forward.toString();
   return qs ? `/caseys-budget/?${qs}` : '/caseys-budget/';
 }
@@ -99,7 +112,7 @@ function parseHash(): { tab: TabKey; owner: string } {
   const tab: TabKey = VALID_TABS.has(rawTab as TabKey) ? (rawTab as TabKey) : defaultTab;
   const params = new URLSearchParams(queryPart || '');
   const rawOwner = (params.get('owner') || '').trim();
-  const owner = rawOwner || 'Howard';
+  const owner = rawOwner || DEFAULT_OWNER;
   return { tab, owner };
 }
 
@@ -108,7 +121,7 @@ function buildHash(tab: TabKey, owner: string): string {
   const existingQuery = existingHash.includes('?') ? existingHash.split('?')[1] : '';
   const existingParams = new URLSearchParams(existingQuery);
   const params = new URLSearchParams();
-  if (owner && owner !== 'Howard') {
+  if (owner && owner !== DEFAULT_OWNER) {
     params.set('owner', owner);
   }
   for (const key of ['token', 'gh_token', 'repo', 'branch']) {
@@ -118,8 +131,6 @@ function buildHash(tab: TabKey, owner: string): string {
   const qs = params.toString();
   return qs ? `#/${tab}?${qs}` : `#/${tab}`;
 }
-
-const DEFAULT_OWNERS = ['Howard', 'Casey'];
 
 export const App: React.FC = () => {
   // Hydrate ?token=... / #token=... from URL before initial data fetches
@@ -461,16 +472,31 @@ export const App: React.FC = () => {
     }));
   };
 
+  // Adds a user to the persisted owners list (`owners` in user.json, via
+  // extractUserState). Returns false for empty/reserved/duplicate names;
+  // duplicates are matched case-insensitively against the default user and
+  // the currently listed owners.
+  const handleAddOwner = (name: string): boolean => {
+    const trimmed = name.trim();
+    if (!trimmed || trimmed.toLowerCase() === 'all') return false;
+    const existing = [...DEFAULT_OWNERS, ...(state.owners || [])];
+    if (existing.some((o) => o.trim().toLowerCase() === trimmed.toLowerCase())) return false;
+    setState((prev) => ({
+      ...prev,
+      owners: normalizeOwners([...(prev.owners || []), trimmed]),
+    }));
+    return true;
+  };
+
   const ownerOptions = useMemo(() => {
     const set = new Set<string>(DEFAULT_OWNERS);
     for (const o of state.owners || []) if (o.trim()) set.add(o.trim());
-    for (const a of state.accounts) if (a.owner?.trim()) set.add(a.owner.trim());
     return Array.from(set);
-  }, [state.owners, state.accounts]);
+  }, [state.owners]);
 
   const scopedState = useMemo<AppState>(() => {
     if (selectedOwner === 'All') return state;
-    const accounts = state.accounts.filter((a) => (a.owner || 'Howard') === selectedOwner);
+    const accounts = state.accounts.filter((a) => (a.owner || DEFAULT_OWNER) === selectedOwner);
     const accIds = new Set(accounts.map((a) => a.id));
     const transactions = state.transactions.filter((t) => accIds.has(t.accountId));
     const pendingTransactions = (state.pendingTransactions || []).filter((t) =>
@@ -497,7 +523,7 @@ export const App: React.FC = () => {
   const handleAddManualAccount = (account: Omit<Account, 'id' | 'balanceDate' | 'isManual'>) => {
     const newAcc: Account = {
       ...account,
-      owner: account.owner || (selectedOwner === 'All' ? 'Howard' : selectedOwner),
+      owner: account.owner || (selectedOwner === 'All' ? DEFAULT_OWNER : selectedOwner),
       id: `manual_${Date.now()}`,
       balanceDate: Math.floor(Date.now() / 1000),
       isManual: true,
@@ -714,11 +740,16 @@ export const App: React.FC = () => {
 
   if (tab === 'caseys-budget') {
     return (
-      <CaseysBudgetView
-        state={state}
-        isOffline={isOffline}
-        onPullFromGitHub={pullLatestFromGitHub}
-      />
+      <React.Suspense
+        fallback={<div style={{ padding: 24 }}>Loading Casey&rsquo;s Budget…</div>}
+      >
+        <CaseysBudgetView
+          state={state}
+          isOffline={isOffline}
+          targetOwner={selectedOwner === 'All' ? 'Casey' : selectedOwner}
+          onPullFromGitHub={pullLatestFromGitHub}
+        />
+      </React.Suspense>
     );
   }
 
@@ -812,7 +843,7 @@ export const App: React.FC = () => {
             </button>
             <a
               className="btn btn-primary btn-sm"
-              href={caseysBudgetHref()}
+              href={caseysBudgetHref(selectedOwner)}
               title="Open Casey's Budget"
               aria-label="Open Casey's Budget"
             >
@@ -825,9 +856,17 @@ export const App: React.FC = () => {
           {tab === 'dashboard' && (
             <DashboardView
               state={scopedState}
+              allAccounts={state.accounts}
+              ownerOptions={ownerOptions}
               selectedOwner={selectedOwner}
               onNavigate={(k) => setTab(k as TabKey)}
               onOpenSync={() => setShowSyncModal(true)}
+              onUpdateAccountType={handleUpdateAccountType}
+              onUpdateAccountOwner={handleUpdateAccountOwner}
+              onAddOwner={handleAddOwner}
+              onAddManualAccount={handleAddManualAccount}
+              onUpdateManualAccount={handleUpdateManualAccount}
+              onDeleteManualAccount={handleDeleteManualAccount}
             />
           )}
           {tab === 'transactions' && (
@@ -841,14 +880,7 @@ export const App: React.FC = () => {
           {tab === 'networth' && (
             <NetWorthView
               state={scopedState}
-              allAccounts={state.accounts}
-              ownerOptions={ownerOptions}
               selectedOwner={selectedOwner}
-              onUpdateAccountType={handleUpdateAccountType}
-              onUpdateAccountOwner={handleUpdateAccountOwner}
-              onAddManualAccount={handleAddManualAccount}
-              onUpdateManualAccount={handleUpdateManualAccount}
-              onDeleteManualAccount={handleDeleteManualAccount}
               onAddManualSnapshot={handleAddManualSnapshot}
               onUpdateInvestmentYtdBaseline={(startBalance, contributions) =>
                 setState((prev) => ({
