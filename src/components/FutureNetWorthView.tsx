@@ -256,7 +256,8 @@ export const FutureNetWorthView: React.FC<FutureNetWorthViewProps> = ({
           <div>
             <h3 className="card-title">Balance by Year</h3>
             <p className="card-subtitle">
-              Projected net worth balance on Jan 1 of each year — nominal and in today's dollars
+              Balance today for the current year, then on Jan 1 of each later year — nominal and in today's
+              dollars. Income/expenses are for the year shown.
             </p>
           </div>
         </div>
@@ -275,9 +276,12 @@ export const FutureNetWorthView: React.FC<FutureNetWorthViewProps> = ({
               </tr>
             </thead>
             <tbody>
-              {projection.points.map((point) => (
+              {projection.points.map((point, idx) => (
                 <tr key={point.year} style={point.retired ? { background: 'var(--surface-subtle)' } : undefined}>
-                  <td className="num" style={{ fontWeight: 600 }}>{point.year}</td>
+                  <td className="num" style={{ fontWeight: 600 }}>
+                    {point.year}
+                    {idx === 0 && <span className="text-muted"> (today)</span>}
+                  </td>
                   <td className="text-right num">{point.age}</td>
                   <td className="text-right num" style={{ fontWeight: 700 }}>
                     {formatCurrency(point.netWorth)}
@@ -344,8 +348,8 @@ export const FutureNetWorthView: React.FC<FutureNetWorthViewProps> = ({
             <li>Income stops at retirement age; Social Security starts at the Social Security start age (the gap between them is funded by the portfolio).</li>
             <li>Income before retirement, expenses at every age, and Social Security all rise with inflation.</li>
             <li>Investment growth is nominal; the green series deflates by cumulative inflation to show today's purchasing power.</li>
-            <li>Balances are shown on Jan 1. Each row's cash flow is the year just completed, added after that year's growth (end-of-year saving).</li>
-            <li>The current-year row is an estimate: today's balance reversed through year-to-date income/expenses (scaled by the elapsed part of the year) and partial-year growth.</li>
+            <li>Balances are shown on Jan 1, except the first (current-year) row, which is today's balance. Each row's income/expenses are that calendar year's, added after that year's growth (end-of-year saving), so they land in the next Jan 1 balance.</li>
+            <li>The first row's income/expenses are scaled to the part of the year remaining, and growth into Jan 1 of next year is scaled the same way.</li>
             <li>Taxes, contribution limits, and changes in saving behavior are not modeled.</li>
           </ul>
         </div>

@@ -18,32 +18,41 @@ const baseInputs: NetWorthProjectionInputs = {
   inflationPct: 0,
 };
 
+// Most tests pin the reference date to Jan 1 of the reference year, so
+// the current year is entirely remaining (fraction 1) and the math
+// stays in whole years. The fractional-year test passes mid-year.
+const jan1 = (year: number) => new Date(year, 0, 1);
+
 describe('future net worth projection', () => {
   it('grows the starting balance, adds yearly cash flow, and stops income at retirement', () => {
-    const projection = projectNetWorth(baseInputs, 2026);
+    const projection = projectNetWorth(baseInputs, 2026, jan1(2026));
 
-    // First point is Jan 1 of the current year (back-solved, age 29 turning
-    // in 2025); the starting balance lands on Jan 1, 2027 at age 30.
-    expect(projection.points.map((p) => p.age)).toEqual([29, 30, 31, 32, 33, 34, 35]);
-    expect(projection.points.map((p) => p.year)).toEqual([2026, 2027, 2028, 2029, 2030, 2031, 2032]);
-    expect(projection.points[1].netWorth).toBe(100000);
-    // Age 31 (working): 100k * 1.10 + (50k - 20k) = 140k on Jan 1, 2028.
+    // First point is today in the current year (age reached in 2026);
+    // later points are Jan 1 balances, age = year - birthYear.
+    expect(projection.points.map((p) => p.age)).toEqual([30, 31, 32, 33, 34, 35]);
+    expect(projection.points.map((p) => p.year)).toEqual([2026, 2027, 2028, 2029, 2030, 2031]);
+    expect(projection.points[0].netWorth).toBe(100000);
+    // At Jan 1 the whole year remains, so first-row flows are a full year.
+    expect(projection.points[0]).toMatchObject({ income: 50000, expenses: 20000, cashFlow: 30000 });
+    // Age 31 row is the Jan 1, 2027 balance: 100k * 1.10 + the current
+    // year's (50k - 20k) = 140k. Its own flows are 2027's, shown on this row.
     const age31 = projection.points.find((p) => p.age === 31);
     expect(age31?.netWorth).toBe(140000);
     expect(age31?.income).toBe(50000);
-    // Age 32 (retired): 140k * 1.10 + (0 - 20k) = 134k
+    // Age 32 (retired) row: Jan 1, 2028 at 140k * 1.10 + 30k = 184k,
+    // and 2028 itself has no income.
     const age32 = projection.points.find((p) => p.age === 32);
-    expect(age32?.netWorth).toBe(134000);
+    expect(age32?.netWorth).toBe(184000);
     expect(age32?.income).toBe(0);
     expect(age32?.retired).toBe(true);
 
     expect(projection.atRetirement?.age).toBe(32);
-    expect(projection.atRetirement?.netWorth).toBe(134000);
+    expect(projection.atRetirement?.netWorth).toBe(184000);
     expect(projection.final.age).toBe(35);
-    expect(projection.final.year).toBe(2032);
-    expect(projection.final.netWorth).toBe(112154);
+    expect(projection.final.year).toBe(2031);
+    expect(projection.final.netWorth).toBe(178704);
     // Zero inflation: nominal and today's dollars agree.
-    expect(projection.final.netWorthReal).toBe(112154);
+    expect(projection.final.netWorthReal).toBe(178704);
     expect(projection.depletionAge).toBeNull();
   });
 
@@ -61,15 +70,21 @@ describe('future net worth projection', () => {
         expectedReturnPct: 0,
         inflationPct: 10,
       },
-      2026
+      2026,
+      jan1(2026)
     );
 
-    // Age 65: Social Security of $20k in today's dollars inflated one year.
+    // Age 65 row (2027): Jan 1 balance is the current year's $10k of
+    // income; 2027's Social Security is $20k inflated one year.
     const age65 = projection.points.find((p) => p.age === 65);
     expect(age65?.socialSecurity).toBe(22000);
     expect(age65?.income).toBe(0);
-    expect(age65?.netWorth).toBe(22000);
-    expect(age65?.netWorthReal).toBe(20000);
+    expect(age65?.netWorth).toBe(10000);
+    expect(age65?.netWorthReal).toBe(9090.91);
+    // Age 66 row (2028): Jan 1 balance includes 2027's Social Security.
+    const age66 = projection.points.find((p) => p.age === 66);
+    expect(age66?.netWorth).toBe(32000);
+    expect(age66?.netWorthReal).toBe(26446.28);
   });
 
   it('starts Social Security at its own start age, leaving a gap after retirement', () => {
@@ -86,7 +101,8 @@ describe('future net worth projection', () => {
         expectedReturnPct: 0,
         inflationPct: 0,
       },
-      2026
+      2026,
+      jan1(2026)
     );
 
     // Ages 65-66: retired, but Social Security has not started yet.
@@ -96,7 +112,9 @@ describe('future net worth projection', () => {
     expect(projection.points.find((p) => p.age === 66)?.socialSecurity).toBe(0);
     const age67 = projection.points.find((p) => p.age === 67);
     expect(age67?.socialSecurity).toBe(20000);
-    expect(age67?.netWorth).toBe(20000);
+    // Jan 1, 2030 (age 68 row) is the first balance containing a year of
+    // Social Security (2029's, from the age-67 row above).
+    expect(projection.points.find((p) => p.age === 68)?.netWorth).toBe(30000);
     expect(projection.atRetirement?.age).toBe(65);
 
     // A non-finite start age falls back to 67.
@@ -113,7 +131,8 @@ describe('future net worth projection', () => {
         expectedReturnPct: 0,
         inflationPct: 0,
       },
-      2026
+      2026,
+      jan1(2026)
     );
     expect(fallback.points.find((p) => p.socialSecurity > 0)?.age).toBe(67);
   });
@@ -127,7 +146,8 @@ describe('future net worth projection', () => {
         expectedReturnPct: 0,
         inflationPct: 10,
       },
-      2026
+      2026,
+      jan1(2026)
     );
 
     const age31 = projection.points.find((p) => p.age === 31);
@@ -152,7 +172,8 @@ describe('future net worth projection', () => {
         expectedReturnPct: 0,
         inflationPct: 0,
       },
-      2026
+      2026,
+      jan1(2026)
     );
 
     expect(projection.points.find((p) => p.age === 65)?.netWorth).toBe(4000);
@@ -162,26 +183,28 @@ describe('future net worth projection', () => {
   });
 
   it('anchors ages to birthYear so the calendar mapping survives year rollover', () => {
-    const in2026 = projectNetWorth(baseInputs, 2026);
-    const in2027 = projectNetWorth(baseInputs, 2027);
+    const in2026 = projectNetWorth(baseInputs, 2026, jan1(2026));
+    const in2027 = projectNetWorth(baseInputs, 2027, jan1(2027));
 
-    // First point is Jan 1 of the current year; today's balance (starting
-    // age) lands on Jan 1 next year.
-    expect(in2026.points[0]).toMatchObject({ age: 29, year: 2026 });
-    expect(in2026.points[1]).toMatchObject({ age: 30, year: 2027 });
+    // First point is today in the current year; age is the age reached
+    // during that calendar year (year - birthYear).
+    expect(in2026.points[0]).toMatchObject({ age: 30, year: 2026 });
+    expect(in2026.points[1]).toMatchObject({ age: 31, year: 2027 });
     // One year later the same birthYear starts one age older...
-    expect(in2027.points[1]).toMatchObject({ age: 31, year: 2028 });
-    // ...but each Jan 1 balance lands in the same calendar year.
-    expect(in2027.atRetirement).toMatchObject({ age: 32, year: 2029 });
-    expect(in2027.final).toMatchObject({ age: 35, year: 2032 });
+    expect(in2027.points[0]).toMatchObject({ age: 31, year: 2027 });
+    expect(in2027.points[1]).toMatchObject({ age: 32, year: 2028 });
+    // ...but each age still lands in the same calendar year.
+    expect(in2027.atRetirement).toMatchObject({ age: 32, year: 2028 });
+    expect(in2027.final).toMatchObject({ age: 35, year: 2031 });
 
-    // A non-finite birth year falls back to age 40 in the reference year.
-    const fallback = projectNetWorth({ ...baseInputs, birthYear: Number.NaN }, 2026);
-    expect(fallback.points[0]).toMatchObject({ age: 39, year: 2026 });
-    expect(fallback.points[1]).toMatchObject({ age: 40, year: 2027 });
+    // A non-finite birth year falls back to age 40 in the reference year,
+    // which is past the plan horizon, leaving only today's point.
+    const fallback = projectNetWorth({ ...baseInputs, birthYear: Number.NaN }, 2026, jan1(2026));
+    expect(fallback.points[0]).toMatchObject({ age: 40, year: 2026 });
+    expect(fallback.final).toMatchObject({ age: 40, year: 2026, netWorth: 100000 });
   });
 
-  it('back-solves Jan 1 of the current year from scaled year-to-date flows', () => {
+  it("shows today's balance first, with remaining-year flows scaled into Jan 1 next year", () => {
     const yearStart = new Date(2028, 0, 1).getTime();
     const yearEnd = new Date(2029, 0, 1).getTime();
     const midYear = new Date(yearStart + (yearEnd - yearStart) / 2);
@@ -200,38 +223,49 @@ describe('future net worth projection', () => {
 
     const projection = projectNetWorth(inputs, 2028, midYear);
 
-    // Half the year elapsed: scaled income $50k, expenses $20k, cash flow $30k.
-    // Zero growth: Jan 1 balance = $130k - $30k = $100k, at age turning in 2027.
+    // Half the year remains: today's $130k balance, with income/expenses
+    // scaled to the remaining half ($50k / $20k, cash flow $30k).
     expect(projection.points[0]).toMatchObject({
-      age: 31,
+      age: 32,
       year: 2028,
-      netWorth: 100000,
+      netWorth: 130000,
       income: 50000,
       expenses: 20000,
       cashFlow: 30000,
     });
-    // Jan 1, 2029 carries today's balance with no completed projected year.
-    expect(projection.points[1]).toMatchObject({ age: 32, year: 2029, netWorth: 130000, cashFlow: 0 });
+    // Jan 1, 2029: today's balance plus the remaining cash flow (zero
+    // growth), with 2029's full-year flows shown on the row.
+    expect(projection.points[1]).toMatchObject({
+      age: 33,
+      year: 2029,
+      netWorth: 160000,
+      income: 100000,
+      expenses: 40000,
+      cashFlow: 60000,
+    });
 
-    // With 10% growth the back-solve also reverses half a year of growth:
-    // (130k - 30k) / sqrt(1.10) ~= 95,346.
+    // With 10% growth, growth into Jan 1 is also scaled to the remaining
+    // half year: 130k * sqrt(1.10) + 30k ~= 166,345.
     const grown = projectNetWorth({ ...inputs, expectedReturnPct: 10 }, 2028, midYear);
-    expect(grown.points[0].netWorth).toBeCloseTo(95346.26, 0);
+    expect(grown.points[0].netWorth).toBe(130000);
+    expect(grown.points[1].netWorth).toBeCloseTo(166345.15, 1);
   });
 
   it('clamps invalid horizons and non-finite inputs instead of producing NaN', () => {
     const noYears = projectNetWorth(
       { ...baseInputs, planToAge: 20, annualIncome: Number.NaN, expectedReturnPct: Number.NaN },
-      2026
+      2026,
+      jan1(2026)
     );
-    // Jan 1 current-year estimate + Jan 1 next-year starting point only.
-    expect(noYears.points).toHaveLength(2);
+    // Plan horizon before the starting age: today's point only.
+    expect(noYears.points).toHaveLength(1);
     expect(noYears.final.netWorth).toBe(100000);
     expect(Number.isNaN(noYears.final.netWorthReal)).toBe(false);
 
     const negativeMoney = projectNetWorth(
       { ...baseInputs, annualIncome: -5000, annualExpenses: -1, annualSocialSecurity: -1 },
-      2026
+      2026,
+      jan1(2026)
     );
     const age31 = negativeMoney.points.find((p) => p.age === 31);
     expect(age31?.income).toBe(0);

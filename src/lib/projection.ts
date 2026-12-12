@@ -2,19 +2,24 @@
  * Deterministic future net worth projection.
  *
  * Model (annual steps, all money inputs in today's dollars):
- * - Points are balances on Jan 1 of their year. The first point is
- *   Jan 1 of the current year, back-solved from today's balance: today's
- *   year-to-date cash flow (annual income/Social Security/expenses scaled
- *   by the elapsed fraction of the year) and partial-year growth are
- *   reversed out. The second point is Jan 1 of next year at today's
- *   balance (today is treated as year-end, so the days until Jan 1 are
- *   ignored); its flow columns are $0 because no projected year completes
- *   between the back-solved Jan 1 and today.
- * - Each step into a Jan 1 point applies one year of growth at
- *   `expectedReturnPct` to the prior balance, then adds the just-completed
+ * - A point's `age` is the age reached during its calendar `year`
+ *   (`year - birthYear`), so Year and Age in the table line up. The
+ *   first point is the current year at today's balance (as of the
+ *   reference date). Every later point is the balance on Jan 1 of its
+ *   year. A point's income/Social Security/expense columns are that
+ *   calendar year's amounts.
+ * - The first point's flows cover only the remainder of the current
+ *   year: annual income/Social Security/expenses scaled by the
+ *   remaining fraction of the year (`1 - elapsed`), at today's
+ *   dollars, subject to the retirement/Social Security status of the
+ *   age reached this year. The step into Jan 1 of next year therefore
+ *   applies fractional growth, `(1 + g)^remaining`, to today's
+ *   balance, then adds that remaining cash flow.
+ * - Each later step into a Jan 1 point applies one year of growth at
+ *   `expectedReturnPct` to the prior balance, then adds the prior
  *   year's cash flow (end-of-year saving, so a year's saving earns no
- *   growth until the following year). The income/Social Security/expense
- *   columns on a point are that just-completed year's amounts.
+ *   growth until the following year). A Jan 1 balance thus does not
+ *   yet include its own year's flows; they land in the next Jan 1.
  * - Before retirement age the household earns `annualIncome`; income
  *   stops at retirement age, while `annualSocialSecurity` starts at
  *   `socialSecurityStartAge` (which may be later, creating a gap years
@@ -58,11 +63,14 @@ export interface NetWorthProjectionInputs extends NetWorthProjectionConfig {
 }
 
 export interface NetWorthProjectionPoint {
-  /** Age reached during the calendar year just completed before this Jan 1. */
+  /** Age reached during calendar year `year` (`year - birthYear`). */
   age: number;
-  /** Calendar year of this Jan 1 balance. */
+  /**
+   * Calendar year of this point. The balance is today's balance for
+   * the first (current) year and the Jan 1 balance for later years.
+   */
   year: number;
-  /** Nominal projected net worth on Jan 1 of `year`. */
+  /** Nominal projected net worth today, or on Jan 1 of `year`. */
   netWorth: number;
   /** Net worth in today's dollars (nominal deflated by cumulative inflation). */
   netWorthReal: number;
@@ -126,55 +134,44 @@ export function projectNetWorth(
   const growth = clampPct(inputs.expectedReturnPct) / 100;
   const inflation = clampPct(inputs.inflationPct) / 100;
 
-  // Back-solve the Jan 1 balance of the current year from today's balance:
-  // reverse the year-to-date cash flow (current-year income/Social Security/
-  // expenses scaled by the elapsed fraction of the year, at today's dollars)
-  // and partial-year growth. The current-year row's flow columns show those
-  // scaled year-to-date amounts.
+  // First point is today, in the current year. Its flows are the
+  // remainder of this year still to come: current-year income/Social
+  // Security/expenses (status by the age reached this year) at today's
+  // dollars, scaled by the fraction of the year remaining.
   const yearStartMs = new Date(year0, 0, 1).getTime();
   const yearEndMs = new Date(year0 + 1, 0, 1).getTime();
   const referenceMs = referenceDate?.getTime();
   const elapsedFraction = Number.isFinite(referenceMs)
     ? Math.min(1, Math.max(0, (referenceMs - yearStartMs) / (yearEndMs - yearStartMs)))
     : 0;
-  const ytdIncome = startingAge >= retirementAge ? 0 : annualIncome * elapsedFraction;
-  const ytdSocialSecurity =
-    startingAge >= socialSecurityStartAge ? annualSocialSecurity * elapsedFraction : 0;
-  const ytdExpenses = annualExpenses * elapsedFraction;
-  const ytdCashFlow = ytdIncome + ytdSocialSecurity - ytdExpenses;
-  const jan1CurrentBalance =
-    (startBalance - ytdCashFlow) / Math.pow(1 + growth, elapsedFraction);
-  const jan1CurrentAge = Math.max(0, startingAge - 1);
+  const remainingFraction = 1 - elapsedFraction;
+  const remainingIncome =
+    startingAge >= retirementAge ? 0 : annualIncome * remainingFraction;
+  const remainingSocialSecurity =
+    startingAge >= socialSecurityStartAge ? annualSocialSecurity * remainingFraction : 0;
+  const remainingExpenses = annualExpenses * remainingFraction;
+  const remainingCashFlow = remainingIncome + remainingSocialSecurity - remainingExpenses;
 
   const points: NetWorthProjectionPoint[] = [
     {
-      // First point: estimated balance on Jan 1 of the current year.
-      age: jan1CurrentAge,
-      year: year0,
-      netWorth: round2(jan1CurrentBalance),
-      // Jan 1 dollars deflated forward to today's dollars.
-      netWorthReal: round2(jan1CurrentBalance * Math.pow(1 + inflation, elapsedFraction)),
-      income: round2(ytdIncome),
-      socialSecurity: round2(ytdSocialSecurity),
-      expenses: round2(ytdExpenses),
-      cashFlow: round2(ytdCashFlow),
-      retired: jan1CurrentAge >= retirementAge,
-    },
-    {
+      // First point: today's balance in the current year.
       age: startingAge,
-      // Second point: Jan 1 of next year, at today's balance.
-      year: year0 + 1,
+      year: year0,
       netWorth: round2(startBalance),
       netWorthReal: round2(startBalance),
-      income: 0,
-      socialSecurity: 0,
-      expenses: 0,
-      cashFlow: 0,
+      income: round2(remainingIncome),
+      socialSecurity: round2(remainingSocialSecurity),
+      expenses: round2(remainingExpenses),
+      cashFlow: round2(remainingCashFlow),
       retired: startingAge >= retirementAge,
     },
   ];
 
   let balance = startBalance;
+  // Cash flow that carries the balance into the next point: the
+  // remaining current-year flow for the step to Jan 1 next year, then
+  // each full year's flow for the step after it.
+  let prevCashFlow = remainingCashFlow;
   let depletionAge: number | null = null;
 
   for (let age = startingAge + 1; age <= planToAge; age += 1) {
@@ -187,22 +184,28 @@ export function projectNetWorth(
     const expenses = annualExpenses * inflationFactor;
     const cashFlow = income + socialSecurity - expenses;
 
-    balance = balance * (1 + growth) + cashFlow;
+    // Jan 1 balance of this year: the prior balance grown over the
+    // elapsed period (only the remainder of the current year for the
+    // first step, a full year thereafter), plus the prior year's flow.
+    const growthPeriod = t === 1 ? remainingFraction : 1;
+    balance = balance * Math.pow(1 + growth, growthPeriod) + prevCashFlow;
     if (depletionAge === null && balance < 0) depletionAge = age;
 
     points.push({
       age,
-      // Jan 1 balance after the just-completed year (age `age` was reached
-      // during that year).
-      year: year0 + t + 1,
+      // Jan 1 of the year in which `age` is reached; this year's own
+      // flows (above) land in the next point's balance.
+      year: year0 + t,
       netWorth: round2(balance),
-      netWorthReal: round2(balance / inflationFactor),
+      // Deflated by the years from the reference date to this Jan 1.
+      netWorthReal: round2(balance / Math.pow(1 + inflation, t - elapsedFraction)),
       income: round2(income),
       socialSecurity: round2(socialSecurity),
       expenses: round2(expenses),
       cashFlow: round2(cashFlow),
       retired,
     });
+    prevCashFlow = cashFlow;
   }
 
   return {
