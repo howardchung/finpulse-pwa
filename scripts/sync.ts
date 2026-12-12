@@ -233,7 +233,7 @@ export interface PersistedSyncedState {
 }
 
 export interface PersistedProjectionConfig {
-  currentAge?: number;
+  birthYear?: number;
   retirementAge?: number;
   socialSecurityStartAge?: number;
   planToAge?: number;

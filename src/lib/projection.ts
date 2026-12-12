@@ -19,8 +19,12 @@
 
 /** User-configurable projection assumptions (persisted in `user.json`). */
 export interface NetWorthProjectionConfig {
-  /** Current age in years. Manually entered — the app has no birthdate data. */
-  currentAge: number;
+  /**
+   * Birth year. The age reached in a given calendar year is
+   * `year - birthYear`, so projections stay correctly anchored as time
+   * passes without manual updates. Only the year is stored (no birthdate).
+   */
+  birthYear: number;
   /** Age at which income stops. */
   retirementAge: number;
   /** Age at which Social Security begins. */
@@ -95,8 +99,12 @@ export function projectNetWorth(
   inputs: NetWorthProjectionInputs,
   referenceYear: number = new Date().getFullYear()
 ): NetWorthProjection {
-  const currentAge = clampAge(inputs.currentAge, 40);
-  const planToAge = Math.max(currentAge, clampAge(inputs.planToAge, 100));
+  const year0 = Number.isFinite(referenceYear) ? Math.round(referenceYear) : new Date().getFullYear();
+  // Age reached during the reference year; a missing/invalid birth year
+  // falls back to age 40 in the reference year.
+  const birthYear = Math.round(finiteOr(inputs.birthYear, year0 - 40));
+  const startingAge = clampAge(year0 - birthYear, 40);
+  const planToAge = Math.max(startingAge, clampAge(inputs.planToAge, 100));
   const retirementAge = clampAge(inputs.retirementAge, 65);
   const socialSecurityStartAge = clampAge(inputs.socialSecurityStartAge, 67);
   const startBalance = Math.min(MAX_MONEY, Math.max(-MAX_MONEY, finiteOr(inputs.currentNetWorth, 0)));
@@ -105,11 +113,10 @@ export function projectNetWorth(
   const annualSocialSecurity = clampMoney(inputs.annualSocialSecurity);
   const growth = clampPct(inputs.expectedReturnPct) / 100;
   const inflation = clampPct(inputs.inflationPct) / 100;
-  const year0 = Number.isFinite(referenceYear) ? Math.round(referenceYear) : new Date().getFullYear();
 
   const points: NetWorthProjectionPoint[] = [
     {
-      age: currentAge,
+      age: startingAge,
       year: year0,
       netWorth: round2(startBalance),
       netWorthReal: round2(startBalance),
@@ -117,15 +124,15 @@ export function projectNetWorth(
       socialSecurity: 0,
       expenses: 0,
       cashFlow: 0,
-      retired: currentAge >= retirementAge,
+      retired: startingAge >= retirementAge,
     },
   ];
 
   let balance = startBalance;
   let depletionAge: number | null = null;
 
-  for (let age = currentAge + 1; age <= planToAge; age += 1) {
-    const t = age - currentAge;
+  for (let age = startingAge + 1; age <= planToAge; age += 1) {
+    const t = age - startingAge;
     const inflationFactor = Math.pow(1 + inflation, t);
     const retired = age >= retirementAge;
 

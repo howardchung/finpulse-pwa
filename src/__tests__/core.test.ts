@@ -1001,7 +1001,7 @@ describe('Two-file split (synced.json + user.json)', () => {
   it('round-trips Future Net Worth projection config through user.json per owner', () => {
     const demo = createDemoState(new Date('2026-06-15T12:00:00Z'));
     const shared = {
-      currentAge: 40,
+      birthYear: 1986,
       retirementAge: 65,
       socialSecurityStartAge: 67,
       planToAge: 100,
@@ -1011,7 +1011,7 @@ describe('Two-file split (synced.json + user.json)', () => {
       expectedReturnPct: 7,
       inflationPct: 3,
     };
-    const casey = { ...shared, currentAge: 38, annualIncome: 60000, expectedReturnPct: 5 };
+    const casey = { ...shared, birthYear: 1988, annualIncome: 60000, expectedReturnPct: 5 };
 
     const user = extractUserState({ ...demo, projectionConfig: shared, projectionConfigs: { Casey: casey } });
     expect(user.projectionConfig).toEqual(shared);

@@ -59,7 +59,8 @@ function defaultFormInputs(state: AppState): ProjectionFormInputs {
   const derivedExpenses = cashFlow12.reduce((sum, m) => sum + m.spend, 0);
 
   const defaults: ProjectionFormInputs = {
-    currentAge: 40,
+    // Default to age 40 in the current calendar year.
+    birthYear: new Date().getFullYear() - 40,
     retirementAge: 65,
     socialSecurityStartAge: 67,
     planToAge: 100,
@@ -312,7 +313,7 @@ export const FutureNetWorthView: React.FC<FutureNetWorthViewProps> = ({
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div className="form-grid">
-              {numField('Current Age', 'currentAge', { min: 0, max: 120 })}
+              {numField('Birth Year', 'birthYear', { min: 1900, max: new Date().getFullYear() })}
               {numField('Retirement Age', 'retirementAge', { min: 0, max: 120 })}
               {numField('Social Security Start Age', 'socialSecurityStartAge', { min: 0, max: 120 })}
               {numField('Social Security ($/year from start age)', 'annualSocialSecurity', { min: 0, step: 1000 })}
