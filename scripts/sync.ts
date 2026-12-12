@@ -242,6 +242,7 @@ export interface PersistedUserState {
   version: number;
   revision?: number;
   backgroundSyncEnabled?: boolean;
+  defaultOwnerName?: string;
   owners?: string[];
   categories?: Array<Record<string, unknown>>;
   rules?: PersistedRule[];
@@ -353,8 +354,16 @@ export function syncedFileForOwner(owner: string): string {
  * NOT discovered here; `normalizePersistedOwner` maps such references to
  * the default owner. Account ownership itself lives only in `user.json`.
  */
+/** The effective default-user name from `user.json`, or the built-in `DEFAULT_OWNER`. */
+export function resolvePersistedDefaultOwnerName(
+  userHint?: Pick<PersistedUserState, 'defaultOwnerName'> | null
+): string {
+  const trimmed = userHint?.defaultOwnerName?.trim();
+  return trimmed && trimmed.toLowerCase() !== 'all' ? trimmed : DEFAULT_OWNER;
+}
+
 export function resolvePersistedOwners(
-  userHint?: Pick<PersistedUserState, 'owners'> | null
+  userHint?: Pick<PersistedUserState, 'owners' | 'defaultOwnerName'> | null
 ): string[] {
   const seen = new Set<string>();
   const owners: string[] = [];
@@ -370,7 +379,7 @@ export function resolvePersistedOwners(
       owners.push(trimmed);
     }
   };
-  DEFAULT_OWNERS.forEach(add);
+  add(resolvePersistedDefaultOwnerName(userHint));
   (userHint?.owners || []).forEach(add);
   return owners;
 }

@@ -22,6 +22,7 @@ import {
 } from '../lib/analytics';
 import { formatCurrency, formatPercent, formatSignedCurrency } from '../lib/format';
 import { AccountsSection } from './AccountsSection';
+import { resolveDefaultOwnerName } from '../lib/stateSplit';
 
 interface DashboardViewProps {
   state: AppState;
@@ -33,6 +34,8 @@ interface DashboardViewProps {
   onUpdateAccountType: (accountId: string, type: AccountType) => void;
   onUpdateAccountOwner: (accountId: string, owner: string) => void;
   onAddOwner: (name: string) => boolean;
+  onRenameDefaultOwner: (name: string) => boolean;
+  onDeleteOwner: (name: string) => boolean;
   onAddManualAccount: (account: Omit<Account, 'id' | 'balanceDate' | 'isManual'>) => void;
   onUpdateManualAccount: (
     accountId: string,
@@ -51,6 +54,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onUpdateAccountType,
   onUpdateAccountOwner,
   onAddOwner,
+  onRenameDefaultOwner,
+  onDeleteOwner,
   onAddManualAccount,
   onUpdateManualAccount,
   onDeleteManualAccount,
@@ -386,6 +391,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         onUpdateAccountType={onUpdateAccountType}
         onUpdateAccountOwner={onUpdateAccountOwner}
         onAddOwner={onAddOwner}
+        onRenameDefaultOwner={onRenameDefaultOwner}
+        onDeleteOwner={onDeleteOwner}
+        defaultOwnerName={resolveDefaultOwnerName(state)}
         onAddManualAccount={onAddManualAccount}
         onUpdateManualAccount={onUpdateManualAccount}
         onDeleteManualAccount={onDeleteManualAccount}

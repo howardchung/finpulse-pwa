@@ -220,6 +220,8 @@ export interface UserState {
   version: number;
   revision?: number;
   backgroundSyncEnabled?: boolean;
+  /** Display name of the default user (always the first/fallback owner). Defaults to "Default" when unset. */
+  defaultOwnerName?: string;
   owners?: string[];
   categories: Category[];
   rules: CategoryRule[];
@@ -244,6 +246,8 @@ export interface AppState {
   lastSyncedAt: number | null;
   syncErrors: string[];
   accounts: Account[];
+  /** Display name of the default user (always the first/fallback owner). Defaults to "Default" when unset. */
+  defaultOwnerName?: string;
   owners?: string[];
   /** Posted (settled) transactions only — the list all analytics run against. */
   transactions: Transaction[];

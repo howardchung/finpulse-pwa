@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   Building2,
@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { Account, AccountType, AppState } from '../types';
 import { formatCurrency } from '../lib/format';
+import { slugifyOwner } from '../lib/stateSplit';
 import {
   lookupKingCountyProperty,
   type KingCountyPropertyResult,
@@ -27,6 +28,9 @@ interface AccountsSectionProps {
   onUpdateAccountType: (accountId: string, type: AccountType) => void;
   onUpdateAccountOwner: (accountId: string, owner: string) => void;
   onAddOwner: (name: string) => boolean;
+  onRenameDefaultOwner: (name: string) => boolean;
+  onDeleteOwner: (name: string) => boolean;
+  defaultOwnerName: string;
   onAddManualAccount: (account: Omit<Account, 'id' | 'balanceDate' | 'isManual'>) => void;
   onUpdateManualAccount: (
     accountId: string,
@@ -44,6 +48,9 @@ export const AccountsSection: React.FC<AccountsSectionProps> = ({
   onUpdateAccountType,
   onUpdateAccountOwner,
   onAddOwner,
+  onRenameDefaultOwner,
+  onDeleteOwner,
+  defaultOwnerName,
   onAddManualAccount,
   onUpdateManualAccount,
   onDeleteManualAccount,
@@ -58,12 +65,22 @@ export const AccountsSection: React.FC<AccountsSectionProps> = ({
   const [newUserName, setNewUserName] = useState('');
   const [newUserError, setNewUserError] = useState<string | null>(null);
 
+  // Rename default user form (`defaultOwnerName` in user.json)
+  const [renameDefaultName, setRenameDefaultName] = useState(defaultOwnerName);
+  const [renameDefaultError, setRenameDefaultError] = useState<string | null>(null);
+  useEffect(() => {
+    setRenameDefaultName(defaultOwnerName);
+  }, [defaultOwnerName]);
+
+  // Two-step delete confirmation for non-default users
+  const [confirmingDeleteOwner, setConfirmingDeleteOwner] = useState<string | null>(null);
+
   // Manual account form
   const [newAccName, setNewAccName] = useState('');
   const [newAccInst, setNewAccInst] = useState('');
   const [newAccType, setNewAccType] = useState<AccountType>('investment');
   const [newAccOwner, setNewAccOwner] = useState<string>(
-    selectedOwner === 'All' ? 'Default' : selectedOwner
+    selectedOwner === 'All' ? defaultOwnerName : selectedOwner
   );
   const [newAccBalance, setNewAccBalance] = useState('');
 
@@ -119,6 +136,38 @@ export const AccountsSection: React.FC<AccountsSectionProps> = ({
     }
     setNewUserName('');
     setNewUserError(null);
+    setShowAddUser(false);
+  };
+
+  const handleRenameDefaultUser = (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = renameDefaultName.trim();
+    if (!name) {
+      setRenameDefaultError('Enter a name for the default user.');
+      return;
+    }
+    if (name.toLowerCase() === 'all') {
+      setRenameDefaultError('"All" is reserved for the combined view — pick another name.');
+      return;
+    }
+    if (name.toLowerCase() === defaultOwnerName.toLowerCase()) {
+      setRenameDefaultError(`The default user is already named "${defaultOwnerName}".`);
+      return;
+    }
+    const collides = ownerOptions.some(
+      (o) =>
+        o !== defaultOwnerName &&
+        (o.toLowerCase() === name.toLowerCase() || slugifyOwner(o) === slugifyOwner(name))
+    );
+    if (collides) {
+      setRenameDefaultError(`"${name}" conflicts with an existing user.`);
+      return;
+    }
+    if (!onRenameDefaultOwner(name)) {
+      setRenameDefaultError(`"${name}" could not be used (already exists?).`);
+      return;
+    }
+    setRenameDefaultError(null);
     setShowAddUser(false);
   };
 
@@ -252,6 +301,9 @@ export const AccountsSection: React.FC<AccountsSectionProps> = ({
                 setShowKingCounty(false);
                 setShowAddAccount(false);
                 setNewUserError(null);
+                setRenameDefaultError(null);
+                setRenameDefaultName(defaultOwnerName);
+                setConfirmingDeleteOwner(null);
               }}
             >
               <UserPlus size={13} /> Add User
@@ -281,19 +333,23 @@ export const AccountsSection: React.FC<AccountsSectionProps> = ({
 
         {/* Add User Panel */}
         {showAddUser && (
-          <form
-            onSubmit={handleAddUser}
+          <div
             style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: 10,
               padding: 14,
               background: 'var(--surface-subtle)',
               borderRadius: 10,
               marginBottom: 16,
-              alignItems: 'flex-end',
             }}
           >
+            <form
+              onSubmit={handleAddUser}
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: 10,
+                alignItems: 'flex-end',
+              }}
+            >
             <div className="field">
               <label>New User Name</label>
               <input
@@ -320,7 +376,68 @@ export const AccountsSection: React.FC<AccountsSectionProps> = ({
             </button>
             <div style={{ fontSize: 12, color: 'var(--text-muted)', flexBasis: '100%' }}>
               New users are saved to the owners list in user.json and can then be
-              assigned as account owners above. Current users: {ownerOptions.join(', ')}
+              assigned as account owners above.
+              <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span style={{ fontWeight: 600, color: 'var(--text)' }}>Users</span>
+                {ownerOptions.map((owner) => {
+                  const isDefault = owner.toLowerCase() === defaultOwnerName.toLowerCase();
+                  const isConfirming = confirmingDeleteOwner === owner;
+                  return (
+                    <div
+                      key={owner}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <span>
+                        {owner}
+                        {isDefault && (
+                          <span style={{ color: 'var(--text-muted)' }}> (default)</span>
+                        )}
+                      </span>
+                      {!isDefault &&
+                        (isConfirming ? (
+                          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <span>
+                              Delete {owner}? Their accounts move to {defaultOwnerName}.
+                            </span>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              onClick={() => {
+                                if (onDeleteOwner(owner)) setConfirmingDeleteOwner(null);
+                              }}
+                            >
+                              Confirm Delete
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => setConfirmingDeleteOwner(null)}
+                              aria-label={`Cancel deleting ${owner}`}
+                            >
+                              <X size={13} />
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => setConfirmingDeleteOwner(owner)}
+                            title={`Delete user ${owner}`}
+                            aria-label={`Delete user ${owner}`}
+                          >
+                            <Trash2 size={13} color="#ef4444" />
+                          </button>
+                        ))}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
             {newUserError && (
               <div
@@ -331,7 +448,51 @@ export const AccountsSection: React.FC<AccountsSectionProps> = ({
                 {newUserError}
               </div>
             )}
-          </form>
+            </form>
+
+            <form
+              onSubmit={handleRenameDefaultUser}
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: 10,
+                alignItems: 'flex-end',
+                marginTop: 14,
+                paddingTop: 14,
+                borderTop: '1px solid var(--border)',
+              }}
+            >
+              <div className="field">
+                <label>Rename Default User (currently “{defaultOwnerName}”)</label>
+                <input
+                  className="input"
+                  placeholder="e.g., Howard"
+                  value={renameDefaultName}
+                  onChange={(e) => {
+                    setRenameDefaultName(e.target.value);
+                    setRenameDefaultError(null);
+                  }}
+                />
+              </div>
+              <button type="submit" className="btn btn-sm">
+                <Pencil size={13} /> Rename Default User
+              </button>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', flexBasis: '100%' }}>
+                Renaming changes the default owner everywhere (account ownership,
+                the top-bar selector, and the synced file name) and is saved to
+                defaultOwnerName in user.json.
+              </div>
+              {renameDefaultError && (
+                <div
+                  className="text-rose"
+                  style={{ fontSize: 12, fontWeight: 600, flexBasis: '100%' }}
+                  role="alert"
+                >
+                  {renameDefaultError}
+                </div>
+              )}
+            </form>
+          </div>
         )}
 
         {/* King County Assessor Lookup Panel */}
@@ -567,7 +728,7 @@ export const AccountsSection: React.FC<AccountsSectionProps> = ({
                     <td>
                       <select
                         className="cat-select"
-                        value={acc.owner || 'Default'}
+                        value={acc.owner || defaultOwnerName}
                         onChange={(e) => onUpdateAccountOwner(acc.id, e.target.value)}
                         aria-label={`Owner for ${acc.name}`}
                       >

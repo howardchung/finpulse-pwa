@@ -30,7 +30,7 @@ import {
 } from './lib/storage';
 import { createDemoState } from './lib/demoData';
 import { hydrateGitHubConfigFromLocation } from './lib/githubClient';
-import { DEFAULT_OWNER, DEFAULT_OWNERS, extractCategoryOverrides, normalizeOwners, replayCategorization, applyOwnerCategoryBudgets, getOwnerTaxConfig, getOwnerProjectionConfig } from './lib/stateSplit';
+import { DEFAULT_OWNER, extractCategoryOverrides, normalizeOwners, replayCategorization, applyOwnerCategoryBudgets, getOwnerTaxConfig, getOwnerProjectionConfig, resolveDefaultOwnerName, resolveSyncedOwners, slugifyOwner } from './lib/stateSplit';
 import type { NetWorthProjectionConfig } from './lib/projection';
 import { formatRelativeTime } from './lib/format';
 import { DashboardView } from './components/DashboardView';
@@ -479,7 +479,7 @@ export const App: React.FC = () => {
   const handleAddOwner = (name: string): boolean => {
     const trimmed = name.trim();
     if (!trimmed || trimmed.toLowerCase() === 'all') return false;
-    const existing = [...DEFAULT_OWNERS, ...(state.owners || [])];
+    const existing = resolveSyncedOwners(state);
     if (existing.some((o) => o.trim().toLowerCase() === trimmed.toLowerCase())) return false;
     setState((prev) => ({
       ...prev,
@@ -488,15 +488,93 @@ export const App: React.FC = () => {
     return true;
   };
 
-  const ownerOptions = useMemo(() => {
-    const set = new Set<string>(DEFAULT_OWNERS);
-    for (const o of state.owners || []) if (o.trim()) set.add(o.trim());
-    return Array.from(set);
-  }, [state.owners]);
+  // Renames the default user (persisted as `defaultOwnerName` in user.json).
+  // Migrates live ownership: accounts owned by the old default name (or with
+  // no owner) and snapshots recorded under it move to the new name. Returns
+  // false for empty/reserved names, the current name, or collisions (by name
+  // or filename slug) with other owners.
+  const handleRenameDefaultOwner = (name: string): boolean => {
+    const trimmed = name.trim();
+    if (!trimmed || trimmed.toLowerCase() === 'all') return false;
+    const currentName = resolveDefaultOwnerName(state);
+    if (trimmed.toLowerCase() === currentName.toLowerCase()) return false;
+    const otherOwners = resolveSyncedOwners(state).filter(
+      (o) => o.toLowerCase() !== currentName.toLowerCase()
+    );
+    if (
+      otherOwners.some(
+        (o) => o.toLowerCase() === trimmed.toLowerCase() || slugifyOwner(o) === slugifyOwner(trimmed)
+      )
+    ) {
+      return false;
+    }
+    setState((prev) => {
+      const oldName = resolveDefaultOwnerName(prev);
+      return {
+        ...prev,
+        defaultOwnerName: trimmed,
+        accounts: prev.accounts.map((a) =>
+          (a.owner || oldName) === oldName ? { ...a, owner: trimmed } : a
+        ),
+        snapshots: prev.snapshots.map((s) =>
+          s.owner === oldName ? { ...s, owner: trimmed } : s
+        ),
+      };
+    });
+    return true;
+  };
+
+  // Deletes a non-default user from the persisted owners list (`owners` in
+  // user.json). Their accounts (and manual snapshots) are reassigned to the
+  // default user rather than deleted. Returns false for the default user,
+  // the reserved "All" name, or a user that does not exist.
+  const handleDeleteOwner = (name: string): boolean => {
+    const trimmed = name.trim();
+    if (!trimmed || trimmed.toLowerCase() === 'all') return false;
+    const defaultName = resolveDefaultOwnerName(state);
+    if (trimmed.toLowerCase() === defaultName.toLowerCase()) return false;
+    const target = resolveSyncedOwners(state).find(
+      (o) => o.toLowerCase() === trimmed.toLowerCase()
+    );
+    if (!target) return false;
+    setState((prev) => {
+      const prevDefault = resolveDefaultOwnerName(prev);
+      return {
+        ...prev,
+        owners: normalizeOwners(
+          (prev.owners || []).filter((o) => o.toLowerCase() !== target.toLowerCase())
+        ),
+        accounts: prev.accounts.map((a) =>
+          a.owner?.toLowerCase() === target.toLowerCase() ? { ...a, owner: prevDefault } : a
+        ),
+        snapshots: prev.snapshots.map((s) =>
+          s.source === 'manual' && s.owner?.toLowerCase() === target.toLowerCase()
+            ? { ...s, owner: prevDefault }
+            : s
+        ),
+      };
+    });
+    if (selectedOwner.toLowerCase() === target.toLowerCase()) {
+      setSelectedOwner(defaultName);
+    }
+    return true;
+  };
+
+  const ownerOptions = useMemo(() => resolveSyncedOwners(state), [state.owners, state.defaultOwnerName]);
+
+  // Keep the selection on the default user across a rename (or when a
+  // renamed default user is loaded and the URL still carries the old
+  // placeholder default selection).
+  const resolvedDefaultName = resolveDefaultOwnerName(state);
+  useEffect(() => {
+    if (selectedOwner === DEFAULT_OWNER && resolvedDefaultName !== DEFAULT_OWNER) {
+      setSelectedOwner(resolvedDefaultName);
+    }
+  }, [resolvedDefaultName, selectedOwner]);
 
   const scopedState = useMemo<AppState>(() => {
     if (selectedOwner === 'All') return state;
-    const accounts = state.accounts.filter((a) => (a.owner || DEFAULT_OWNER) === selectedOwner);
+    const accounts = state.accounts.filter((a) => (a.owner || resolvedDefaultName) === selectedOwner);
     const accIds = new Set(accounts.map((a) => a.id));
     const transactions = state.transactions.filter((t) => accIds.has(t.accountId));
     const pendingTransactions = (state.pendingTransactions || []).filter((t) =>
@@ -523,7 +601,7 @@ export const App: React.FC = () => {
   const handleAddManualAccount = (account: Omit<Account, 'id' | 'balanceDate' | 'isManual'>) => {
     const newAcc: Account = {
       ...account,
-      owner: account.owner || (selectedOwner === 'All' ? DEFAULT_OWNER : selectedOwner),
+      owner: account.owner || (selectedOwner === 'All' ? resolvedDefaultName : selectedOwner),
       id: `manual_${Date.now()}`,
       balanceDate: Math.floor(Date.now() / 1000),
       isManual: true,
@@ -864,6 +942,8 @@ export const App: React.FC = () => {
               onUpdateAccountType={handleUpdateAccountType}
               onUpdateAccountOwner={handleUpdateAccountOwner}
               onAddOwner={handleAddOwner}
+              onRenameDefaultOwner={handleRenameDefaultOwner}
+              onDeleteOwner={handleDeleteOwner}
               onAddManualAccount={handleAddManualAccount}
               onUpdateManualAccount={handleUpdateManualAccount}
               onDeleteManualAccount={handleDeleteManualAccount}

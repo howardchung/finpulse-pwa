@@ -33,6 +33,7 @@ import {
   mergeSyncedStates,
   normalizeOwners,
   replayCategorization,
+  resolveDefaultOwnerName,
   resolveSyncedOwners,
   slugifyOwner,
   splitSyncedState,
@@ -44,6 +45,7 @@ import {
   decodeSetupToken,
   mergePersistedSyncedStates,
   mergeSimpleFinIntoSyncedState,
+  resolvePersistedDefaultOwnerName,
   resolvePersistedOwners,
   runSimpleFinSyncOnState,
   splitPersistedSyncedState,
@@ -1546,6 +1548,64 @@ describe('per-owner synced split (synced-<owner>.json, ownership in user.json)',
     ]);
     // No owners configured -> stays undefined in user.json (Default only).
     expect(extractUserState(demo).owners).toBeUndefined();
+  });
+
+  it('allows renaming the default user via defaultOwnerName in user.json', () => {
+    expect(resolveDefaultOwnerName(null)).toBe('Default');
+    expect(resolveDefaultOwnerName({ defaultOwnerName: ' Howard ' })).toBe('Howard');
+    expect(resolveDefaultOwnerName({ defaultOwnerName: 'All' })).toBe('Default');
+    expect(resolveDefaultOwnerName({ defaultOwnerName: '  ' })).toBe('Default');
+    expect(resolveSyncedOwners({ defaultOwnerName: 'Howard', owners: ['Alex'] })).toEqual([
+      'Howard',
+      'Alex',
+    ]);
+    expect(
+      resolveSyncedOwners({ defaultOwnerName: 'Howard', owners: ['Howard', 'Alex'] })
+    ).toEqual(['Howard', 'Alex']);
+    expect(resolvePersistedOwners({ defaultOwnerName: 'Howard', owners: ['Alex'] })).toEqual([
+      'Howard',
+      'Alex',
+    ]);
+    expect(resolvePersistedDefaultOwnerName({ defaultOwnerName: 'Howard' })).toBe('Howard');
+    expect(syncedFileForOwner(resolveDefaultOwnerName({ defaultOwnerName: 'Howard' }))).toBe(
+      'synced-howard.json'
+    );
+
+    // Persisted through user.json and surfaced back on compose; accounts
+    // without an explicit owner take the renamed default.
+    const demo = createDemoState(new Date('2026-06-15T12:00:00Z'));
+    const user = extractUserState({ ...demo, defaultOwnerName: 'Howard', owners: ['Alex'] });
+    expect(user.defaultOwnerName).toBe('Howard');
+    expect(user.accountOverrides[demo.accounts[0].id].owner).toBe('Howard');
+    const composed = composeAppState(extractSyncedState(demo), user);
+    expect(composed.defaultOwnerName).toBe('Howard');
+    expect(composed.accounts.every((a) => a.owner === 'Howard')).toBe(true);
+
+    // Split lands in the renamed default user's file.
+    const parts = splitSyncedState(extractSyncedState(demo), user);
+    expect(parts.map((p) => p.owner)).toEqual(['Howard', 'Alex']);
+    expect(parts[0].state.accounts.map((a) => a.id).sort()).toEqual(
+      demo.accounts.map((a) => a.id).sort()
+    );
+  });
+
+  it('deleting a non-default user removes them from the persisted owners list and their accounts resolve to Default', () => {
+    const demo = createDemoState(new Date('2026-06-15T12:00:00Z'));
+    const state = {
+      ...demo,
+      owners: ['Alex'],
+      accounts: demo.accounts.map((a, i) => (i === 0 ? { ...a, owner: 'Alex' } : a)),
+    };
+    // Shape persisted by extractUserState after the user is removed from
+    // the owners list (App's delete handler also reassigns live accounts).
+    const userAfterDelete = { ...extractUserState(state), owners: [] as string[] };
+    expect(userAfterDelete.owners).toEqual([]);
+    expect(resolveSyncedOwners(userAfterDelete)).toEqual(['Default']);
+    expect(resolvePersistedOwners(userAfterDelete)).toEqual(['Default']);
+
+    const composed = composeAppState(extractSyncedState(state), userAfterDelete);
+    expect(composed.accounts.find((a) => a.id === demo.accounts[0].id)?.owner).toBe('Default');
+    expect(composed.owners).toEqual([]);
   });
 
   it('splits synced data per owner, strips account owner, and round-trips through user.json ownership', () => {

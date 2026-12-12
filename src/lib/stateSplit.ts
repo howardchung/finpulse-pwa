@@ -48,8 +48,20 @@ export function syncedFileForOwner(owner: string): string {
  * default owner. Account ownership itself lives only in `user.json` (see
  * `extractSyncedState`).
  */
+/**
+ * The effective default-user name: the persisted `defaultOwnerName` from
+ * `user.json` when it is a usable name (non-empty, not the reserved "All"),
+ * otherwise the built-in `DEFAULT_OWNER`.
+ */
+export function resolveDefaultOwnerName(
+  user?: Pick<UserState, 'defaultOwnerName'> | null
+): string {
+  const trimmed = user?.defaultOwnerName?.trim();
+  return trimmed && trimmed.toLowerCase() !== 'all' ? trimmed : DEFAULT_OWNER;
+}
+
 export function resolveSyncedOwners(
-  user?: Pick<UserState, 'owners'> | null
+  user?: Pick<UserState, 'owners' | 'defaultOwnerName'> | null
 ): string[] {
   const seen = new Set<string>();
   const owners: string[] = [];
@@ -65,7 +77,7 @@ export function resolveSyncedOwners(
       owners.push(trimmed);
     }
   };
-  DEFAULT_OWNERS.forEach(add);
+  add(resolveDefaultOwnerName(user));
   (user?.owners || []).forEach(add);
   return owners;
 }
@@ -183,6 +195,7 @@ export function replayCategorization(
 export function createDefaultUserState(): UserState {
   return {
     version: 1,
+    defaultOwnerName: DEFAULT_OWNER,
     categories: DEFAULT_CATEGORIES,
     rules: [],
     categoryOverrides: {},
@@ -205,7 +218,7 @@ export function extractUserState(state: AppState): UserState {
     if (!acc.isManual) {
       accountOverrides[acc.id] = {
         type: acc.type,
-        owner: acc.owner || DEFAULT_OWNER,
+        owner: acc.owner || resolveDefaultOwnerName(state),
       };
     }
   }
@@ -215,6 +228,7 @@ export function extractUserState(state: AppState): UserState {
   return {
     version: state.version || 1,
     backgroundSyncEnabled: state.backgroundSyncEnabled,
+    defaultOwnerName: resolveDefaultOwnerName(state),
     owners: state.owners ? normalizeOwners(state.owners) : undefined,
     categories: Array.isArray(state.categories) && state.categories.length > 0
       ? state.categories
@@ -510,6 +524,7 @@ export function composeAppState(
     lastSyncedAt: synced.lastSyncedAt ?? null,
     syncErrors: Array.isArray(synced.syncErrors) ? synced.syncErrors : [],
     accounts,
+    defaultOwnerName: resolveDefaultOwnerName(user),
     owners: user.owners,
     transactions,
     pendingTransactions,
