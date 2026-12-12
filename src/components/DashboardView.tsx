@@ -115,7 +115,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const ytdSpendCats = useMemo(() => {
     const txs = filterTransactionsByTimeframe(state.transactions, 'ytd');
-    return aggregateByCategory(txs, state.categories, 'expense').slice(0, 5);
+    return aggregateByCategory(txs, state.categories, 'expense').slice(0, 10);
   }, [state.transactions, state.categories]);
 
   const catMap = useMemo(
