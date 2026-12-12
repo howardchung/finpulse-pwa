@@ -13,6 +13,7 @@ import {
   createDefaultUserState,
   extractCategoryOverrides,
   extractUserState,
+  splitPendingTransactions,
 } from './stateSplit';
 
 const STORAGE_KEY = 'finpulse_pwa_state_v1';
@@ -27,6 +28,14 @@ export function loadAppState(): AppState {
     if (!parsed || !Array.isArray(parsed.accounts) || !Array.isArray(parsed.categories)) {
       return createDemoState();
     }
+    // Migrate any pending entries still intermixed in `transactions` (states
+    // saved before the split) into the separate pending list.
+    const split = splitPendingTransactions(
+      Array.isArray(parsed.transactions) ? parsed.transactions : [],
+      Array.isArray(parsed.pendingTransactions) ? parsed.pendingTransactions : []
+    );
+    parsed.transactions = split.transactions;
+    parsed.pendingTransactions = split.pendingTransactions;
     if (!parsed.categoryOverrides) {
       parsed.categoryOverrides = extractCategoryOverrides(parsed);
     }
@@ -75,6 +84,7 @@ export async function fetchServerState(): Promise<ServerStateResult> {
     syncErrors: [],
     accounts: [],
     transactions: [],
+    pendingTransactions: [],
     snapshots: [],
   };
   const effectiveUser: UserState = userData ?? createDefaultUserState();
@@ -142,7 +152,13 @@ export function exportStateAsJson(state: AppState): void {
 export function exportTransactionsAsCsv(state: AppState): void {
   const catMap = new Map(state.categories.map((c) => [c.id, c.name]));
   const headers = ['Date', 'Account', 'Merchant', 'Description', 'Category', 'Amount', 'Pending'];
-  const rows = state.transactions.map((t) => [
+  // Export posted and pending transactions together (the Pending column
+  // distinguishes them), newest first.
+  const allTxs = [
+    ...(state.transactions || []),
+    ...(state.pendingTransactions || []),
+  ].sort((a, b) => b.timestamp - a.timestamp);
+  const rows = allTxs.map((t) => [
     t.date,
     t.accountName,
     t.merchant,
@@ -246,6 +262,13 @@ export function parseImportedState(rawJson: string, currentAccessUrl: string): A
     taxConfig: { ...base.taxConfig, ...(parsed.taxConfig || {}) },
     propertyValues: parsed.propertyValues || {},
   };
+  // Normalize the posted/pending split for backups saved before it existed.
+  const split = splitPendingTransactions(
+    merged.transactions || [],
+    Array.isArray(parsed.pendingTransactions) ? parsed.pendingTransactions : []
+  );
+  merged.transactions = split.transactions;
+  merged.pendingTransactions = split.pendingTransactions;
   merged.categoryOverrides = extractCategoryOverrides(merged);
   return merged;
 }

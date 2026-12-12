@@ -36,7 +36,15 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
   const [search, setSearch] = useState('');
   const [accountFilter, setAccountFilter] = useState('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
-  const [flowFilter, setFlowFilter] = useState<'all' | 'expense' | 'income' | 'uncategorized' | 'pending'>('all');
+  const [flowFilter, setFlowFilter] = useState<'all' | 'expense' | 'income' | 'uncategorized'>('all');
+  // Posted transactions and pending transactions are separate lists
+  // (pending is filtered out of synced.json's main list); this toggle
+  // switches between viewing them.
+  const [listScope, setListScope] = useState<'posted' | 'pending'>('posted');
+  const pendingTransactions = useMemo(
+    () => state.pendingTransactions || [],
+    [state.pendingTransactions]
+  );
   const [timeframe, setTimeframe] = useState<TimeframeKey>('12m');
   const [sortBy, setSortBy] = useState<SortKey>('date_desc');
   const [pageSize, setPageSize] = useState(50);
@@ -63,7 +71,8 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
   );
 
   const filtered = useMemo(() => {
-    const byTime = filterTransactionsByTimeframe(state.transactions, timeframe);
+    const sourceTxs = listScope === 'pending' ? pendingTransactions : state.transactions;
+    const byTime = filterTransactionsByTimeframe(sourceTxs, timeframe);
     const q = search.trim().toLowerCase();
 
     const list = byTime.filter((tx) => {
@@ -72,7 +81,6 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
       if (flowFilter === 'expense' && tx.amount >= 0) return false;
       if (flowFilter === 'income' && tx.amount <= 0) return false;
       if (flowFilter === 'uncategorized' && tx.categoryId !== 'uncategorized') return false;
-      if (flowFilter === 'pending' && !tx.pending) return false;
       if (q) {
         const hay = `${tx.merchant} ${tx.description} ${tx.payee} ${tx.accountName} ${tx.amount}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -95,7 +103,17 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
           return b.timestamp - a.timestamp;
       }
     });
-  }, [state.transactions, timeframe, search, accountFilter, categoryFilter, flowFilter, sortBy]);
+  }, [
+    state.transactions,
+    pendingTransactions,
+    listScope,
+    timeframe,
+    search,
+    accountFilter,
+    categoryFilter,
+    flowFilter,
+    sortBy,
+  ]);
 
   const totals = useMemo(() => {
     let inflow = 0;
@@ -175,7 +193,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
 
   const handleCategoryChange = (tx: Transaction, newCategoryId: string) => {
     onCategorizeTransaction(tx.id, newCategoryId);
-    const matchingCount = state.transactions.filter(
+    const matchingCount = [...state.transactions, ...pendingTransactions].filter(
       (t) =>
         t.id !== tx.id &&
         t.merchant.toLowerCase() === tx.merchant.toLowerCase() &&
@@ -319,13 +337,57 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
       <div className="card">
         <div className="card-header">
           <div>
-            <h3 className="card-title">All Connected Transactions</h3>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+              <h3 className="card-title">
+                {listScope === 'pending' ? 'Pending Transactions' : 'All Connected Transactions'}
+              </h3>
+              <div className="segmented-control" role="tablist" aria-label="Transaction list">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={listScope === 'posted'}
+                  className={listScope === 'posted' ? 'active' : ''}
+                  onClick={() => {
+                    setListScope('posted');
+                    setSelectedIds(new Set());
+                  }}
+                >
+                  Posted
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={listScope === 'pending'}
+                  className={listScope === 'pending' ? 'active' : ''}
+                  onClick={() => {
+                    setListScope('pending');
+                    setSelectedIds(new Set());
+                  }}
+                >
+                  Pending
+                  {pendingTransactions.length > 0 && (
+                    <span className="segmented-count num">{pendingTransactions.length}</span>
+                  )}
+                </button>
+              </div>
+            </div>
             <p className="card-subtitle num">
-              Showing {filtered.length} transactions · Inflow{' '}
-              <span className="text-emerald">{formatCurrency(totals.inflow)}</span> · Outflow{' '}
-              <span className="text-rose">{formatCurrency(totals.outflow)}</span>
-              {' · '}
-              <span>Tip: Shift-click checkboxes to select a range</span>
+              {listScope === 'pending' ? (
+                <>
+                  Not yet posted — excluded from spending, income, and net worth totals until
+                  they settle · Showing {filtered.length} pending · Inflow{' '}
+                  <span className="text-emerald">{formatCurrency(totals.inflow)}</span> · Outflow{' '}
+                  <span className="text-rose">{formatCurrency(totals.outflow)}</span>
+                </>
+              ) : (
+                <>
+                  Showing {filtered.length} transactions · Inflow{' '}
+                  <span className="text-emerald">{formatCurrency(totals.inflow)}</span> · Outflow{' '}
+                  <span className="text-rose">{formatCurrency(totals.outflow)}</span>
+                  {' · '}
+                  <span>Tip: Shift-click checkboxes to select a range</span>
+                </>
+              )}
             </p>
           </div>
           <button className="btn btn-sm" onClick={() => exportTransactionsAsCsv(state)}>
@@ -401,7 +463,6 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
             <option value="expense">Expenses Only</option>
             <option value="income">Income Only</option>
             <option value="uncategorized">Uncategorized</option>
-            <option value="pending">Pending</option>
           </select>
 
           <select
@@ -493,7 +554,9 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
               {visibleTxs.length === 0 ? (
                 <tr>
                   <td colSpan={6} style={{ textAlign: 'center', padding: 32, color: 'var(--text-muted)' }}>
-                    No transactions match your filters.
+                    {listScope === 'pending' && pendingTransactions.length === 0
+                      ? 'No pending transactions — everything has posted.'
+                      : 'No transactions match your filters.'}
                   </td>
                 </tr>
               ) : (

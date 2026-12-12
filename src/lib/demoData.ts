@@ -227,6 +227,11 @@ export function createDemoState(referenceDate: Date = new Date()): AppState {
     owner: 'Howard',
   };
 
+  // Pending demo transactions live in their own list, mirroring synced.json:
+  // `transactions` holds posted entries only so totals exclude pending items.
+  const pendingTransactions = transactions.filter((t) => t.pending);
+  const postedTransactions = transactions.filter((t) => !t.pending);
+
   return {
     version: 1,
     accessUrl: '',
@@ -234,7 +239,8 @@ export function createDemoState(referenceDate: Date = new Date()): AppState {
     lastSyncedAt: referenceDate.getTime(),
     syncErrors: [],
     accounts,
-    transactions,
+    transactions: postedTransactions,
+    pendingTransactions,
     categories: DEFAULT_CATEGORIES,
     rules: [],
     snapshots,

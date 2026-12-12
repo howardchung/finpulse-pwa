@@ -330,12 +330,13 @@ export const App: React.FC = () => {
         ...extractCategoryOverrides(prev),
         [txId]: categoryId,
       };
+      const categorize = (t: (typeof prev.transactions)[number]) =>
+        t.id === txId ? { ...t, categoryId, manualCategory: true } : t;
       return {
         ...prev,
         categoryOverrides: nextOverrides,
-        transactions: prev.transactions.map((t) =>
-          t.id === txId ? { ...t, categoryId, manualCategory: true } : t
-        ),
+        transactions: prev.transactions.map(categorize),
+        pendingTransactions: (prev.pendingTransactions || []).map(categorize),
       };
     });
   };
@@ -353,7 +354,7 @@ export const App: React.FC = () => {
 
       if (saveMerchantRules) {
         const merchants = new Set<string>();
-        for (const tx of prev.transactions) {
+        for (const tx of [...prev.transactions, ...(prev.pendingTransactions || [])]) {
           if (idSet.has(tx.id)) {
             if (tx.merchant) {
               merchants.add(tx.merchant);
@@ -383,19 +384,25 @@ export const App: React.FC = () => {
           rules: nextRules,
           categoryOverrides: nextOverrides,
           transactions: replayCategorization(prev.transactions, nextRules, nextOverrides),
+          pendingTransactions: replayCategorization(
+            prev.pendingTransactions || [],
+            nextRules,
+            nextOverrides
+          ),
         };
       }
 
       for (const txId of idSet) {
         nextOverrides[txId] = categoryId;
       }
+      const bulkCategorize = (t: (typeof prev.transactions)[number]) =>
+        idSet.has(t.id) ? { ...t, categoryId, manualCategory: true } : t;
       return {
         ...prev,
         rules: nextRules,
         categoryOverrides: nextOverrides,
-        transactions: prev.transactions.map((t) =>
-          idSet.has(t.id) ? { ...t, categoryId, manualCategory: true } : t
-        ),
+        transactions: prev.transactions.map(bulkCategorize),
+        pendingTransactions: (prev.pendingTransactions || []).map(bulkCategorize),
       };
     });
   };
@@ -420,7 +427,7 @@ export const App: React.FC = () => {
 
       // Clear per-transaction overrides for this merchant so the rule governs them
       const nextOverrides = { ...extractCategoryOverrides(prev) };
-      for (const tx of prev.transactions) {
+      for (const tx of [...prev.transactions, ...(prev.pendingTransactions || [])]) {
         if (tx.merchant.toLowerCase() === lower) {
           delete nextOverrides[tx.id];
         }
@@ -431,6 +438,11 @@ export const App: React.FC = () => {
         rules: nextRules,
         categoryOverrides: nextOverrides,
         transactions: replayCategorization(prev.transactions, nextRules, nextOverrides),
+        pendingTransactions: replayCategorization(
+          prev.pendingTransactions || [],
+          nextRules,
+          nextOverrides
+        ),
       };
     });
   };
@@ -461,6 +473,9 @@ export const App: React.FC = () => {
     const accounts = state.accounts.filter((a) => (a.owner || 'Howard') === selectedOwner);
     const accIds = new Set(accounts.map((a) => a.id));
     const transactions = state.transactions.filter((t) => accIds.has(t.accountId));
+    const pendingTransactions = (state.pendingTransactions || []).filter((t) =>
+      accIds.has(t.accountId)
+    );
     // Snapshots are recorded per owner: per-person views get only their own
     // owner's snapshots; All keeps everything (the series aggregates/sums
     // per-owner snapshots by date, with legacy household ones as fallback)
@@ -468,6 +483,7 @@ export const App: React.FC = () => {
       ...state,
       accounts,
       transactions,
+      pendingTransactions,
       snapshots:
         selectedOwner === 'All'
           ? state.snapshots
@@ -621,9 +637,16 @@ export const App: React.FC = () => {
         }
       }
       const nextRules = prev.rules.filter((r) => r.categoryId !== categoryId);
-      const replayed = replayCategorization(prev.transactions, nextRules, nextOverrides).map((t) =>
-        t.categoryId === categoryId ? { ...t, categoryId: 'uncategorized' } : t
+      const clearDeleted = (t: (typeof prev.transactions)[number]) =>
+        t.categoryId === categoryId ? { ...t, categoryId: 'uncategorized' } : t;
+      const replayed = replayCategorization(prev.transactions, nextRules, nextOverrides).map(
+        clearDeleted
       );
+      const replayedPending = replayCategorization(
+        prev.pendingTransactions || [],
+        nextRules,
+        nextOverrides
+      ).map(clearDeleted);
       let categoryBudgets = prev.categoryBudgets;
       if (categoryBudgets) {
         categoryBudgets = Object.fromEntries(
@@ -640,6 +663,7 @@ export const App: React.FC = () => {
         rules: nextRules,
         categoryOverrides: nextOverrides,
         transactions: replayed,
+        pendingTransactions: replayedPending,
         categoryBudgets,
       };
     });
@@ -669,7 +693,19 @@ export const App: React.FC = () => {
           updated++;
         }
       }
-      return { ...prev, categoryOverrides: overrides, transactions: nextTxs };
+      const prevPending = prev.pendingTransactions || [];
+      const nextPending = replayCategorization(prevPending, prev.rules, overrides);
+      for (let i = 0; i < prevPending.length; i++) {
+        if (nextPending[i].categoryId !== prevPending[i].categoryId) {
+          updated++;
+        }
+      }
+      return {
+        ...prev,
+        categoryOverrides: overrides,
+        transactions: nextTxs,
+        pendingTransactions: nextPending,
+      };
     });
     return updated;
   };

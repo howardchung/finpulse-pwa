@@ -99,6 +99,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   );
 
   const recentTxs = state.transactions.slice(0, 7);
+  const pendingTxs = state.pendingTransactions || [];
 
   return (
     <>
@@ -247,7 +248,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="card-header">
             <div>
               <h3 className="card-title">Recent Transactions</h3>
-              <p className="card-subtitle">{state.transactions.length} total tracked transactions</p>
+              <p className="card-subtitle">
+                {state.transactions.length} posted transactions
+                {pendingTxs.length > 0 && (
+                  <>
+                    {' · '}
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ padding: '0 2px', height: 'auto', fontSize: 12 }}
+                      onClick={() => onNavigate('transactions')}
+                    >
+                      <span className="badge badge-amber">
+                        {pendingTxs.length} pending — view separately
+                      </span>
+                    </button>
+                  </>
+                )}
+              </p>
             </div>
             <button className="btn btn-sm" onClick={() => onNavigate('transactions')}>
               <Receipt size={13} /> View All

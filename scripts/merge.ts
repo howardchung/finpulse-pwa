@@ -1,9 +1,10 @@
-import type {
-  PersistedAccount,
-  PersistedAppState,
-  PersistedRule,
-  PersistedSnapshot,
-  PersistedTransaction,
+import {
+  splitPersistedPendingTransactions,
+  type PersistedAccount,
+  type PersistedAppState,
+  type PersistedRule,
+  type PersistedSnapshot,
+  type PersistedTransaction,
 } from './sync.js';
 
 export interface RevisionedAppState extends PersistedAppState {
@@ -74,28 +75,46 @@ export function mergeConflictingStates(
   }
   const accounts = Array.from(accMap.values());
 
-  // 4. Merge Transactions (union by id; keep newly synced server txns + preserve manual categories)
-  const txMap = new Map<string, PersistedTransaction>();
-  for (const tx of serverState.transactions || []) {
-    txMap.set(tx.id, tx);
-  }
-  for (const cTx of clientState.transactions || []) {
-    const sTx = txMap.get(cTx.id);
-    if (!sTx) {
-      txMap.set(cTx.id, cTx);
-    } else {
-      // Both have this transaction: preserve manual categorization (client takes precedence if manually edited)
-      const base = serverIsNewerSync ? sTx : cTx;
-      if (cTx.manualCategory) {
-        txMap.set(cTx.id, { ...base, categoryId: cTx.categoryId, manualCategory: true });
-      } else if (sTx.manualCategory) {
-        txMap.set(cTx.id, { ...base, categoryId: sTx.categoryId, manualCategory: true });
+  // 4. Merge Transactions (union by id; keep newly synced server txns + preserve manual categories).
+  // Posted and pending entries are merged in one id-keyed map (each side's
+  // pending list plus any legacy pending entries inside its transactions),
+  // then partitioned back into separate lists at the end.
+  const mergeTxLists = (
+    serverTxs: PersistedTransaction[],
+    clientTxs: PersistedTransaction[]
+  ): PersistedTransaction[] => {
+    const map = new Map<string, PersistedTransaction>();
+    for (const tx of serverTxs) map.set(tx.id, tx);
+    for (const cTx of clientTxs) {
+      const sTx = map.get(cTx.id);
+      if (!sTx) {
+        map.set(cTx.id, cTx);
       } else {
-        txMap.set(cTx.id, base);
+        // Both have this transaction: preserve manual categorization (client takes precedence if manually edited)
+        const base = serverIsNewerSync ? sTx : cTx;
+        if (cTx.manualCategory) {
+          map.set(cTx.id, { ...base, categoryId: cTx.categoryId, manualCategory: true });
+        } else if (sTx.manualCategory) {
+          map.set(cTx.id, { ...base, categoryId: sTx.categoryId, manualCategory: true });
+        } else {
+          map.set(cTx.id, base);
+        }
       }
     }
-  }
-  const transactions = Array.from(txMap.values()).sort((a, b) => b.timestamp - a.timestamp);
+    return Array.from(map.values()).sort((a, b) => b.timestamp - a.timestamp);
+  };
+  const allMergedTxs = mergeTxLists(
+    [
+      ...(serverState.transactions || []),
+      ...(serverState.pendingTransactions || []),
+    ],
+    [
+      ...(clientState.transactions || []),
+      ...(clientState.pendingTransactions || []),
+    ]
+  );
+  const { transactions, pendingTransactions } =
+    splitPersistedPendingTransactions(allMergedTxs);
 
   // 5. Merge Net Worth Snapshots (union by date+owner; newer sync wins on same date+owner)
   const snapMap = new Map<string, PersistedSnapshot>();
@@ -138,6 +157,7 @@ export function mergeConflictingStates(
     syncErrors: serverIsNewerSync ? serverState.syncErrors : clientState.syncErrors,
     accounts,
     transactions,
+    pendingTransactions,
     categories,
     rules,
     snapshots,

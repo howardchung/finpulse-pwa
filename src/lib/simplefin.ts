@@ -47,7 +47,9 @@ export function mergeSimpleFinPayload(
   accessUrl: string
 ): AppState {
   const existingAccountsMap = new Map(prev.accounts.map((a) => [a.id, a]));
-  const existingTxMap = new Map(prev.transactions.map((t) => [t.id, t]));
+  const existingTxMap = new Map(
+    [...(prev.transactions || []), ...(prev.pendingTransactions || [])].map((t) => [t.id, t])
+  );
 
   const syncedAccounts: Account[] = payload.accounts.map((sfAcc) => {
     const existing = existingAccountsMap.get(sfAcc.id);
@@ -76,11 +78,25 @@ export function mergeSimpleFinPayload(
   const manualAccounts = prev.accounts.filter((a) => a.isManual);
   const allAccounts = [...syncedAccounts, ...manualAccounts];
 
-  const txMap = new Map<string, Transaction>();
-  // Keep previous transactions so older history outside the SimpleFIN window is retained
+  // Keep previous posted transactions so older history outside the SimpleFIN
+  // window is retained. Pending entries are kept in a separate list: they
+  // are rebuilt from this payload for synced accounts (so ones that have
+  // since posted/dropped don't linger) and carried over for other accounts.
+  const postedMap = new Map<string, Transaction>();
+  const pendingMap = new Map<string, Transaction>();
+  const payloadAccountIds = new Set(payload.accounts.map((a) => a.id));
   if (!prev.demoMode) {
-    for (const tx of prev.transactions) {
-      txMap.set(tx.id, tx);
+    for (const tx of prev.transactions || []) {
+      if (tx.pending) {
+        if (!payloadAccountIds.has(tx.accountId)) pendingMap.set(tx.id, { ...tx, pending: true });
+      } else {
+        postedMap.set(tx.id, { ...tx, pending: false });
+      }
+    }
+    for (const tx of prev.pendingTransactions || []) {
+      if (!payloadAccountIds.has(tx.accountId) && !postedMap.has(tx.id)) {
+        pendingMap.set(tx.id, { ...tx, pending: true });
+      }
     }
   }
 
@@ -103,7 +119,7 @@ export function mergeSimpleFinPayload(
           ? existing.categoryId
           : matchCategory({ description, payee, merchant, amount }, prev.rules);
 
-      txMap.set(id, {
+      const tx: Transaction = {
         id,
         accountId: sfAcc.id,
         accountName: sfAcc.name || 'Account',
@@ -117,11 +133,21 @@ export function mergeSimpleFinPayload(
         pending: Boolean(sfTx.pending),
         categoryId,
         manualCategory: isManual || undefined,
-      });
+      };
+      if (tx.pending) {
+        pendingMap.set(id, tx);
+        postedMap.delete(id);
+      } else {
+        postedMap.set(id, tx);
+        pendingMap.delete(id);
+      }
     }
   }
 
-  const allTransactions = Array.from(txMap.values()).sort((a, b) => b.timestamp - a.timestamp);
+  const allTransactions = Array.from(postedMap.values()).sort((a, b) => b.timestamp - a.timestamp);
+  const allPendingTransactions = Array.from(pendingMap.values()).sort(
+    (a, b) => b.timestamp - a.timestamp
+  );
 
   // Record today's net worth snapshot per account owner
   const today = new Date();
@@ -174,6 +200,7 @@ export function mergeSimpleFinPayload(
     syncErrors,
     accounts: allAccounts,
     transactions: allTransactions,
+    pendingTransactions: allPendingTransactions,
     snapshots,
   };
 }

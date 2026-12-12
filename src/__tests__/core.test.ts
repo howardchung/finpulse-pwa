@@ -18,6 +18,7 @@ import {
   getTaxParamsForYear,
 } from '../lib/tax';
 import { createDemoState } from '../lib/demoData';
+import { mergeSimpleFinPayload } from '../lib/simplefin';
 import { extractGitHubConfigFromUrl } from '../lib/githubClient';
 import { buildKingCountyWhereClause, lookupKingCountyProperty } from '../lib/property';
 import {
@@ -1124,6 +1125,169 @@ describe('Two-file split (synced.json + user.json)', () => {
     const household = buildNetWorthSeries(nextSynced.snapshots, 0, new Date(syncedAt), 'All');
     expect(household).toHaveLength(1);
     expect(household[0].netWorth).toBe(510000);
+  });
+
+  it('filters pending transactions out of synced.json transactions into a separate list', () => {
+    const demo = createDemoState(new Date('2026-06-15T12:00:00Z'));
+    const legacyPending: Transaction = {
+      ...demo.transactions[0],
+      id: 'legacy_pending',
+      pending: true,
+    };
+    const explicitPending: Transaction = {
+      ...demo.transactions[0],
+      id: 'explicit_pending',
+      pending: true,
+    };
+    const state = {
+      ...demo,
+      // Legacy shape: a pending entry intermixed in the main list.
+      transactions: [...demo.transactions, legacyPending],
+      pendingTransactions: [explicitPending],
+    };
+
+    const synced = extractSyncedState(state);
+    expect(synced.transactions.some((t) => t.pending)).toBe(false);
+    expect(synced.transactions.some((t) => t.id === 'legacy_pending')).toBe(false);
+    expect(synced.pendingTransactions?.map((t) => t.id).sort()).toEqual([
+      'explicit_pending',
+      'legacy_pending',
+    ]);
+    expect(synced.pendingTransactions?.every((t) => t.pending)).toBe(true);
+
+    const composed = composeAppState(synced, extractUserState(state));
+    expect(composed.transactions.some((t) => t.pending)).toBe(false);
+    expect(composed.pendingTransactions?.map((t) => t.id).sort()).toEqual([
+      'explicit_pending',
+      'legacy_pending',
+    ]);
+  });
+
+  it('migrates pending entries intermixed in a legacy synced.json on compose', () => {
+    const demo = createDemoState(new Date('2026-06-15T12:00:00Z'));
+    const legacyPending: Transaction = {
+      ...demo.transactions[0],
+      id: 'legacy_pending_2',
+      pending: true,
+    };
+    const legacySynced = {
+      ...extractSyncedState(demo),
+      transactions: [...demo.transactions, legacyPending],
+      pendingTransactions: undefined,
+    };
+    const composed = composeAppState(legacySynced, extractUserState(demo));
+    expect(composed.transactions.some((t) => t.id === 'legacy_pending_2')).toBe(false);
+    expect(composed.pendingTransactions?.map((t) => t.id)).toEqual(['legacy_pending_2']);
+  });
+
+  it('mergeSimpleFinIntoSyncedState separates pending, moves posted pendings, and prunes stale pendings', () => {
+    const syncedAt = new Date('2026-06-15T12:00:00Z').getTime();
+    const ts = Math.floor(syncedAt / 1000);
+    const prevTx = (id: string, pending: boolean): Transaction => ({
+      ...makeTx(id, -10, 'dining', 'Coffee', '2026-06-15', ts),
+      accountId: 'acc_chk',
+      accountName: 'Checking',
+      pending,
+    });
+    const nextSynced = mergeSimpleFinIntoSyncedState(
+      {
+        version: 1,
+        demoMode: false,
+        lastSyncedAt: null,
+        syncErrors: [],
+        accounts: [],
+        transactions: [
+          prevTx('acc_chk:tx_old', false),
+          // Legacy: pending intermixed in the main list.
+          prevTx('acc_chk:tx_was_pending', true),
+        ],
+        pendingTransactions: [prevTx('acc_chk:tx_stale', true)],
+        snapshots: [],
+      },
+      {
+        accounts: [
+          {
+            id: 'acc_chk',
+            name: 'Checking',
+            currency: 'USD',
+            balance: '1000.00',
+            org: { name: 'Bank' },
+            transactions: [
+              { id: 'tx_posted', posted: ts, amount: '-20.00', description: 'POSTED SHOP' },
+              {
+                id: 'tx_pending',
+                posted: ts,
+                amount: '-5.00',
+                description: 'PENDING SHOP',
+                pending: true,
+              },
+              // Previously pending, now posted under the same id.
+              { id: 'tx_was_pending', posted: ts, amount: '-10.00', description: 'NOW POSTED' },
+            ],
+          },
+        ],
+      },
+      syncedAt,
+      { version: 1 }
+    );
+
+    expect(nextSynced.transactions.map((t) => t.id).sort()).toEqual([
+      'acc_chk:tx_old',
+      'acc_chk:tx_posted',
+      'acc_chk:tx_was_pending',
+    ]);
+    expect(nextSynced.transactions.every((t) => !t.pending)).toBe(true);
+    expect(nextSynced.pendingTransactions?.map((t) => t.id)).toEqual(['acc_chk:tx_pending']);
+    expect(nextSynced.pendingTransactions?.every((t) => t.pending)).toBe(true);
+  });
+
+  it('client-side mergeSimpleFinPayload also separates pending transactions', () => {
+    const prev = createDemoState(new Date('2026-06-15T12:00:00Z'));
+    const syncedAt = Date.parse('2026-06-15T12:00:00Z');
+    const merged = mergeSimpleFinPayload(
+      prev,
+      {
+        accounts: [
+          {
+            id: 'sf_cc_04',
+            name: 'Sapphire Reserve Visa',
+            currency: 'USD',
+            balance: '-100.00',
+            org: { name: 'Chase' },
+            transactions: [
+              {
+                id: 'new_pending',
+                posted: Math.floor(syncedAt / 1000),
+                amount: '-7.50',
+                description: 'PENDING COFFEE',
+                pending: true,
+              },
+              {
+                id: 'new_posted',
+                posted: Math.floor(syncedAt / 1000),
+                amount: '-12.00',
+                description: 'POSTED COFFEE',
+              },
+            ],
+          },
+        ],
+        errors: [],
+        syncedAt,
+      },
+      ''
+    );
+    expect(merged.transactions.some((t) => t.pending)).toBe(false);
+    expect(merged.transactions.some((t) => t.id === 'sf_cc_04:new_posted')).toBe(true);
+    // The demo pending entry for this account is rebuilt from the payload.
+    expect(merged.pendingTransactions?.map((t) => t.id)).toEqual(['sf_cc_04:new_pending']);
+  });
+
+  it('demo state keeps its pending transaction in the separate list', () => {
+    const demo = createDemoState(new Date('2026-06-15T12:00:00Z'));
+    expect(demo.transactions.some((t) => t.pending)).toBe(false);
+    expect(demo.pendingTransactions).toHaveLength(1);
+    expect(demo.pendingTransactions?.[0].pending).toBe(true);
+    expect(demo.pendingTransactions?.[0].merchant).toBe('Blue Bottle Coffee');
   });
 
   it('overlays daily King County valuations on add-time property defaults', () => {

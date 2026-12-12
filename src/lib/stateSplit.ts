@@ -18,11 +18,44 @@ import { applyPropertyValuation } from './property';
  * Extracts a `txId -> categoryId` map from `state.categoryOverrides` plus any
  * legacy inline `tx.manualCategory === true` flags on transactions.
  */
+/**
+ * Partitions transactions into posted and pending lists. Any transaction with
+ * `pending === true` (including legacy pending entries intermixed inside a
+ * plain `transactions` array) goes to the pending list. On an id collision a
+ * posted entry wins over a pending one. Both lists are sorted newest-first
+ * and the `pending` flag is normalized on every entry.
+ */
+export function splitPendingTransactions(
+  transactions: Transaction[] = [],
+  pendingTransactions: Transaction[] = []
+): { transactions: Transaction[]; pendingTransactions: Transaction[] } {
+  const posted = new Map<string, Transaction>();
+  for (const tx of transactions) {
+    if (!tx?.pending) posted.set(tx.id, { ...tx, pending: false });
+  }
+  const pending = new Map<string, Transaction>();
+  for (const tx of transactions) {
+    if (tx?.pending) pending.set(tx.id, { ...tx, pending: true });
+  }
+  for (const tx of pendingTransactions) {
+    if (tx) pending.set(tx.id, { ...tx, pending: true });
+  }
+  for (const id of posted.keys()) pending.delete(id);
+
+  const byNewest = (a: Transaction, b: Transaction) => b.timestamp - a.timestamp;
+  return {
+    transactions: Array.from(posted.values()).sort(byNewest),
+    pendingTransactions: Array.from(pending.values()).sort(byNewest),
+  };
+}
+
 export function extractCategoryOverrides(
-  state: Pick<AppState, 'transactions' | 'categoryOverrides'>
+  state: Pick<AppState, 'transactions' | 'categoryOverrides'> & {
+    pendingTransactions?: Transaction[];
+  }
 ): Record<string, string> {
   const overrides: Record<string, string> = {};
-  for (const tx of state.transactions || []) {
+  for (const tx of [...(state.transactions || []), ...(state.pendingTransactions || [])]) {
     if (tx.manualCategory && tx.categoryId) {
       overrides[tx.id] = tx.categoryId;
     }
@@ -120,11 +153,18 @@ export function extractUserState(state: AppState): UserState {
 export function extractSyncedState(state: AppState): SyncedState {
   const syncedAccounts = (state.accounts || []).filter((a) => !a.isManual);
   const syncedSnapshots = (state.snapshots || []).filter((s) => s.source !== 'manual');
-  const syncedTransactions = (state.transactions || []).map((tx) => {
-    const clean: Transaction = { ...tx };
-    delete clean.manualCategory;
-    return clean;
-  });
+  // Pending transactions are filtered out of the main list saved to
+  // synced.json and stored in their own `pendingTransactions` list. Legacy
+  // pending entries intermixed in `state.transactions` are migrated too.
+  const { transactions: posted, pendingTransactions } = splitPendingTransactions(
+    state.transactions || [],
+    state.pendingTransactions || []
+  );
+  const clean = (tx: Transaction): Transaction => {
+    const copy: Transaction = { ...tx };
+    delete copy.manualCategory;
+    return copy;
+  };
 
   return {
     version: state.version || 1,
@@ -132,7 +172,8 @@ export function extractSyncedState(state: AppState): SyncedState {
     lastSyncedAt: state.lastSyncedAt ?? null,
     syncErrors: Array.isArray(state.syncErrors) ? state.syncErrors : [],
     accounts: syncedAccounts,
-    transactions: syncedTransactions,
+    transactions: posted.map(clean),
+    pendingTransactions: pendingTransactions.map(clean),
     snapshots: syncedSnapshots,
     propertyValues: state.propertyValues || {},
   };
@@ -175,9 +216,17 @@ export function composeAppState(
   });
   const accounts = [...syncedAccounts, ...manualAccounts];
 
-  // Replay category overrides & rules onto synced transactions
-  const transactions = replayCategorization(
-    synced.transactions || [],
+  // Replay category overrides & rules onto synced transactions. Legacy
+  // synced.json files may still carry pending entries inside `transactions`;
+  // splitPendingTransactions migrates them into the separate pending list so
+  // `transactions` (and therefore every total) only ever holds posted entries.
+  const { transactions: postedTxs, pendingTransactions: pendingTxs } =
+    splitPendingTransactions(synced.transactions || [], synced.pendingTransactions || []);
+  const transactions = replayCategorization(postedTxs, rules, categoryOverrides).sort(
+    (a, b) => b.timestamp - a.timestamp
+  );
+  const pendingTransactions = replayCategorization(
+    pendingTxs,
     rules,
     categoryOverrides
   ).sort((a, b) => b.timestamp - a.timestamp);
@@ -205,6 +254,7 @@ export function composeAppState(
     accounts,
     owners: user.owners,
     transactions,
+    pendingTransactions,
     categories,
     rules,
     categoryOverrides,

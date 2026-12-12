@@ -102,6 +102,7 @@ async function main(): Promise<void> {
         syncErrors: [],
         accounts: [],
         transactions: [],
+        pendingTransactions: [],
         snapshots: [],
         propertyValues,
       };
@@ -138,7 +139,7 @@ async function main(): Promise<void> {
       revision: nextRevision,
     };
     console.log(
-      `[Refresh] Pushing updated synced.json (${nextSynced.accounts.length} accounts, ${nextSynced.transactions.length} transactions, rev ${nextRevision})...`
+      `[Refresh] Pushing updated synced.json (${nextSynced.accounts.length} accounts, ${nextSynced.transactions.length} transactions, ${nextSynced.pendingTransactions?.length ?? 0} pending transactions in separate list, rev ${nextRevision})...`
     );
     await syncedStore.push(
       nextSynced as unknown as Record<string, unknown>,

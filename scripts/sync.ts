@@ -217,7 +217,10 @@ export interface PersistedSyncedState {
   lastSyncedAt: number | null;
   syncErrors: string[];
   accounts: PersistedAccount[];
+  /** Posted (settled) transactions only. Pending transactions live in `pendingTransactions`. */
   transactions: PersistedTransaction[];
+  /** Pending (not yet posted) transactions, kept separate from `transactions`. */
+  pendingTransactions?: PersistedTransaction[];
   snapshots: PersistedSnapshot[];
   propertyValues?: Record<string, KingCountyPropertyResult>;
 }
@@ -261,7 +264,10 @@ export interface PersistedAppState {
   lastSyncedAt: number | null;
   syncErrors: string[];
   accounts: PersistedAccount[];
+  /** Posted (settled) transactions only. Pending transactions live in `pendingTransactions`. */
   transactions: PersistedTransaction[];
+  /** Pending (not yet posted) transactions, kept separate from `transactions`. */
+  pendingTransactions?: PersistedTransaction[];
   categories: Array<Record<string, unknown>>;
   rules: PersistedRule[];
   categoryOverrides?: Record<string, string>;
@@ -279,8 +285,76 @@ export interface BackgroundSyncResult {
   reason?: string;
   accountsCount?: number;
   transactionsCount?: number;
+  pendingTransactionsCount?: number;
   syncedAt?: number;
   error?: string;
+}
+
+/**
+ * Partitions persisted transactions into posted vs. pending lists. Legacy
+ * pending entries intermixed inside a plain `transactions` array are
+ * migrated to the pending list; a posted entry wins an id collision over a
+ * pending one. Both lists are sorted newest-first.
+ */
+export function splitPersistedPendingTransactions(
+  transactions: PersistedTransaction[] = [],
+  pendingTransactions: PersistedTransaction[] = []
+): { transactions: PersistedTransaction[]; pendingTransactions: PersistedTransaction[] } {
+  const posted = new Map<string, PersistedTransaction>();
+  const pending = new Map<string, PersistedTransaction>();
+  for (const tx of transactions) {
+    if (!tx) continue;
+    if (tx.pending) pending.set(tx.id, { ...tx, pending: true });
+    else posted.set(tx.id, { ...tx, pending: false });
+  }
+  for (const tx of pendingTransactions) {
+    if (tx) pending.set(tx.id, { ...tx, pending: true });
+  }
+  for (const id of posted.keys()) pending.delete(id);
+  const byNewest = (a: PersistedTransaction, b: PersistedTransaction) =>
+    b.timestamp - a.timestamp;
+  return {
+    transactions: Array.from(posted.values()).sort(byNewest),
+    pendingTransactions: Array.from(pending.values()).sort(byNewest),
+  };
+}
+
+/**
+ * Seeds the posted/pending transaction maps used while merging a SimpleFIN
+ * payload. Posted history from the previous state is retained, while pending
+ * entries are only carried over for accounts absent from the payload:
+ * pending transactions for synced accounts are rebuilt from scratch on every
+ * sync, so ones that have posted (or dropped) never linger. Legacy pending
+ * entries intermixed in `prevTransactions` are migrated to the pending map.
+ */
+function seedTransactionMaps(
+  prevTransactions: PersistedTransaction[] | undefined,
+  prevPendingTransactions: PersistedTransaction[] | undefined,
+  payloadAccountIds: Set<string>,
+  stripManualCategory: boolean
+): { postedMap: Map<string, PersistedTransaction>; pendingMap: Map<string, PersistedTransaction> } {
+  const postedMap = new Map<string, PersistedTransaction>();
+  const pendingMap = new Map<string, PersistedTransaction>();
+  const seedClean = (tx: PersistedTransaction): PersistedTransaction => {
+    const copy = { ...tx };
+    if (stripManualCategory) delete copy.manualCategory;
+    return copy;
+  };
+  for (const tx of prevTransactions || []) {
+    if (tx.pending) {
+      if (!payloadAccountIds.has(tx.accountId)) {
+        pendingMap.set(tx.id, seedClean({ ...tx, pending: true }));
+      }
+    } else {
+      postedMap.set(tx.id, seedClean({ ...tx, pending: false }));
+    }
+  }
+  for (const tx of prevPendingTransactions || []) {
+    if (!payloadAccountIds.has(tx.accountId) && !postedMap.has(tx.id)) {
+      pendingMap.set(tx.id, seedClean({ ...tx, pending: true }));
+    }
+  }
+  return { postedMap, pendingMap };
 }
 
 export interface BackgroundSyncStatus {
@@ -397,7 +471,9 @@ export function mergeSimpleFinPayloadOnServer(
   syncedAt: number
 ): PersistedAppState {
   const existingAccMap = new Map(prev.accounts.map((a) => [a.id, a]));
-  const existingTxMap = new Map(prev.transactions.map((t) => [t.id, t]));
+  const existingTxMap = new Map(
+    [...(prev.transactions || []), ...(prev.pendingTransactions || [])].map((t) => [t.id, t])
+  );
 
   const syncedAccounts: PersistedAccount[] = payload.accounts.map((sfAcc) => {
     const existing = existingAccMap.get(sfAcc.id);
@@ -423,12 +499,13 @@ export function mergeSimpleFinPayloadOnServer(
   const manualAccounts = prev.accounts.filter((a) => a.isManual);
   const allAccounts = [...syncedAccounts, ...manualAccounts];
 
-  const txMap = new Map<string, PersistedTransaction>();
-  if (!prev.demoMode) {
-    for (const tx of prev.transactions) {
-      txMap.set(tx.id, tx);
-    }
-  }
+  const payloadAccountIds = new Set(payload.accounts.map((a) => a.id));
+  const { postedMap, pendingMap } = prev.demoMode
+    ? {
+        postedMap: new Map<string, PersistedTransaction>(),
+        pendingMap: new Map<string, PersistedTransaction>(),
+      }
+    : seedTransactionMaps(prev.transactions, prev.pendingTransactions, payloadAccountIds, false);
 
   for (const sfAcc of payload.accounts) {
     for (const sfTx of sfAcc.transactions || []) {
@@ -444,7 +521,7 @@ export function mergeSimpleFinPayloadOnServer(
         ? existing.categoryId
         : matchCategoryServer({ description, payee, merchant, amount }, prev.rules || []);
 
-      txMap.set(id, {
+      const tx: PersistedTransaction = {
         id,
         accountId: sfAcc.id,
         accountName: sfAcc.name || 'Account',
@@ -458,11 +535,23 @@ export function mergeSimpleFinPayloadOnServer(
         pending: Boolean(sfTx.pending),
         categoryId,
         manualCategory: existing?.manualCategory,
-      });
+      };
+      // Pending entries go to the separate pending list (and out of the main
+      // transactions list); posted entries do the reverse.
+      if (tx.pending) {
+        pendingMap.set(id, tx);
+        postedMap.delete(id);
+      } else {
+        postedMap.set(id, tx);
+        pendingMap.delete(id);
+      }
     }
   }
 
-  const allTransactions = Array.from(txMap.values()).sort((a, b) => b.timestamp - a.timestamp);
+  const allTransactions = Array.from(postedMap.values()).sort((a, b) => b.timestamp - a.timestamp);
+  const allPendingTransactions = Array.from(pendingMap.values()).sort(
+    (a, b) => b.timestamp - a.timestamp
+  );
 
   // Record today's Net Worth snapshot per account owner
   const today = new Date(syncedAt);
@@ -517,6 +606,7 @@ export function mergeSimpleFinPayloadOnServer(
     syncErrors,
     accounts: allAccounts,
     transactions: allTransactions,
+    pendingTransactions: allPendingTransactions,
     snapshots,
   };
 }
@@ -528,7 +618,9 @@ export interface SplitSyncResult extends BackgroundSyncResult {
 /**
  * Merges a SimpleFIN payload into `PersistedSyncedState` (`synced.json`),
  * using read-only `userHint` (`user.json`) for manual accounts and custom
- * account types when computing today's Net Worth snapshot.
+ * account types when computing today's Net Worth snapshot. Pending
+ * transactions are filtered out of `transactions` and stored in the separate
+ * `pendingTransactions` list.
  */
 export function mergeSimpleFinIntoSyncedState(
   prev: PersistedSyncedState,
@@ -560,14 +652,23 @@ export function mergeSimpleFinIntoSyncedState(
     };
   });
 
-  const txMap = new Map<string, PersistedTransaction>();
-  if (!prev.demoMode) {
-    for (const tx of prev.transactions || []) {
-      const clean: PersistedTransaction = { ...tx };
-      delete clean.manualCategory;
-      txMap.set(tx.id, clean);
-    }
-  }
+  // Pending transactions are filtered out of the main `transactions` list
+  // saved to synced.json and kept in a separate `pendingTransactions` list.
+  // Legacy pending entries intermixed in prev.transactions are migrated, and
+  // pending entries for synced accounts are rebuilt from this payload so
+  // transactions that have since posted (or dropped) do not linger.
+  const payloadAccountIds = new Set(payload.accounts.map((a) => a.id));
+  const { postedMap, pendingMap } = prev.demoMode
+    ? {
+        postedMap: new Map<string, PersistedTransaction>(),
+        pendingMap: new Map<string, PersistedTransaction>(),
+      }
+    : seedTransactionMaps(
+        prev.transactions,
+        prev.pendingTransactions,
+        payloadAccountIds,
+        true
+      );
 
   const userRules = userHint?.rules || [];
 
@@ -581,7 +682,7 @@ export function mergeSimpleFinIntoSyncedState(
       const merchant = normalizeMerchantServer(description, payee);
       const categoryId = matchCategoryServer({ description, payee, merchant, amount }, userRules);
 
-      txMap.set(id, {
+      const tx: PersistedTransaction = {
         id,
         accountId: sfAcc.id,
         accountName: sfAcc.name || 'Account',
@@ -594,11 +695,21 @@ export function mergeSimpleFinIntoSyncedState(
         memo: sfTx.memo,
         pending: Boolean(sfTx.pending),
         categoryId,
-      });
+      };
+      if (tx.pending) {
+        pendingMap.set(id, tx);
+        postedMap.delete(id);
+      } else {
+        postedMap.set(id, tx);
+        pendingMap.delete(id);
+      }
     }
   }
 
-  const allTransactions = Array.from(txMap.values()).sort((a, b) => b.timestamp - a.timestamp);
+  const allTransactions = Array.from(postedMap.values()).sort((a, b) => b.timestamp - a.timestamp);
+  const allPendingTransactions = Array.from(pendingMap.values()).sort(
+    (a, b) => b.timestamp - a.timestamp
+  );
 
   // Compute today's Net Worth snapshot including user's manual accounts & account type overrides.
   // Apply the latest King County valuations so real estate is not valued at the add-time default.
@@ -669,6 +780,7 @@ export function mergeSimpleFinIntoSyncedState(
     syncErrors,
     accounts: syncedAccounts,
     transactions: allTransactions,
+    pendingTransactions: allPendingTransactions,
     snapshots,
     propertyValues: prev.propertyValues,
   };
@@ -724,6 +836,7 @@ export async function runSimpleFinSyncOnSplitState(
   return {
     accountsCount: nextSyncedState.accounts.length,
     transactionsCount: nextSyncedState.transactions.length,
+    pendingTransactionsCount: nextSyncedState.pendingTransactions?.length ?? 0,
     syncedAt,
     nextSyncedState,
   };
@@ -780,6 +893,7 @@ export async function runSimpleFinSyncOnState(
   return {
     accountsCount: nextState.accounts.length,
     transactionsCount: nextState.transactions.length,
+    pendingTransactionsCount: nextState.pendingTransactions?.length ?? 0,
     syncedAt,
     nextState,
   };
@@ -826,6 +940,7 @@ export async function runBackgroundSimpleFinSync({
   return {
     accountsCount: result.accountsCount,
     transactionsCount: result.transactionsCount,
+    pendingTransactionsCount: result.pendingTransactionsCount,
     syncedAt: result.syncedAt,
   };
 }

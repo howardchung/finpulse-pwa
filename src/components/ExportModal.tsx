@@ -46,7 +46,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       const restored = parseImportedState(text, state.accessUrl);
       onImportState(restored);
       setStatusMsg(
-        `Restored ${restored.accounts.length} accounts and ${restored.transactions.length} transactions.`
+        `Restored ${restored.accounts.length} accounts and ${restored.transactions.length} posted transactions` +
+          `${(restored.pendingTransactions?.length ?? 0) > 0 ? ` plus ${restored.pendingTransactions?.length} pending` : ''}.`
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to import JSON backup');
@@ -67,7 +68,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       primary: true,
     },
     {
-      title: `Transactions CSV (${state.transactions.length} rows)`,
+      title: `Transactions CSV (${state.transactions.length + (state.pendingTransactions?.length ?? 0)} rows)`,
       desc: 'Date, account, normalized merchant, description, category, amount, and pending status.',
       icon: FileSpreadsheet,
       action: () => {

@@ -197,7 +197,10 @@ export interface SyncedState {
   lastSyncedAt: number | null;
   syncErrors: string[];
   accounts: Account[];
+  /** Posted (settled) transactions only. Pending transactions live in `pendingTransactions`. */
   transactions: Transaction[];
+  /** Pending (not yet posted) transactions, kept separate from `transactions` so they never pollute spending/income totals. */
+  pendingTransactions?: Transaction[];
   snapshots: NetWorthSnapshot[];
   propertyValues?: Record<string, PropertyValuation>; // manual account id -> latest King County valuation
 }
@@ -235,7 +238,10 @@ export interface AppState {
   syncErrors: string[];
   accounts: Account[];
   owners?: string[];
+  /** Posted (settled) transactions only — the list all analytics run against. */
   transactions: Transaction[];
+  /** Pending (not yet posted) transactions, viewed separately; excluded from all totals. */
+  pendingTransactions?: Transaction[];
   categories: Category[];
   rules: CategoryRule[];
   categoryOverrides?: Record<string, string>;
