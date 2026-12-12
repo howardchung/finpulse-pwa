@@ -15,7 +15,7 @@
   { "pattern": "brokemoneylink", "categoryId": "transfer" },
   { "pattern": "moneylink", "categoryId": "transfer" },
   { "pattern": "zelle", "categoryId": "transfer" },
-  { "pattern": "venmo", "categoryId": "transfer" },
+  { "pattern": "venmo", "categoryId": "uncategorized" },
   { "pattern": "inst xfer", "categoryId": "transfer" },
   { "pattern": "buy shares", "categoryId": "transfer" },
   { "pattern": "investment buy", "categoryId": "transfer" },
