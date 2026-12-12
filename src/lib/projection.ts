@@ -3,8 +3,13 @@
  *
  * Model (annual steps, all money inputs in today's dollars):
  * - Points are balances on Jan 1 of their year. The first point is
- *   Jan 1 of next year at the current net worth (today is treated as
- *   year-end, so the days until Jan 1 are ignored).
+ *   Jan 1 of the current year, back-solved from today's balance: today's
+ *   year-to-date cash flow (annual income/Social Security/expenses scaled
+ *   by the elapsed fraction of the year) and partial-year growth are
+ *   reversed out. The second point is Jan 1 of next year at today's
+ *   balance (today is treated as year-end, so the days until Jan 1 are
+ *   ignored); its flow columns are $0 because no projected year completes
+ *   between the back-solved Jan 1 and today.
  * - Each step into a Jan 1 point applies one year of growth at
  *   `expectedReturnPct` to the prior balance, then adds the just-completed
  *   year's cash flow (end-of-year saving, so a year's saving earns no
@@ -103,7 +108,8 @@ function round2(value: number): number {
 
 export function projectNetWorth(
   inputs: NetWorthProjectionInputs,
-  referenceYear: number = new Date().getFullYear()
+  referenceYear: number = new Date().getFullYear(),
+  referenceDate: Date = new Date()
 ): NetWorthProjection {
   const year0 = Number.isFinite(referenceYear) ? Math.round(referenceYear) : new Date().getFullYear();
   // Age reached during the reference year; a missing/invalid birth year
@@ -120,10 +126,43 @@ export function projectNetWorth(
   const growth = clampPct(inputs.expectedReturnPct) / 100;
   const inflation = clampPct(inputs.inflationPct) / 100;
 
+  // Back-solve the Jan 1 balance of the current year from today's balance:
+  // reverse the year-to-date cash flow (current-year income/Social Security/
+  // expenses scaled by the elapsed fraction of the year, at today's dollars)
+  // and partial-year growth. The current-year row's flow columns show those
+  // scaled year-to-date amounts.
+  const yearStartMs = new Date(year0, 0, 1).getTime();
+  const yearEndMs = new Date(year0 + 1, 0, 1).getTime();
+  const referenceMs = referenceDate?.getTime();
+  const elapsedFraction = Number.isFinite(referenceMs)
+    ? Math.min(1, Math.max(0, (referenceMs - yearStartMs) / (yearEndMs - yearStartMs)))
+    : 0;
+  const ytdIncome = startingAge >= retirementAge ? 0 : annualIncome * elapsedFraction;
+  const ytdSocialSecurity =
+    startingAge >= socialSecurityStartAge ? annualSocialSecurity * elapsedFraction : 0;
+  const ytdExpenses = annualExpenses * elapsedFraction;
+  const ytdCashFlow = ytdIncome + ytdSocialSecurity - ytdExpenses;
+  const jan1CurrentBalance =
+    (startBalance - ytdCashFlow) / Math.pow(1 + growth, elapsedFraction);
+  const jan1CurrentAge = Math.max(0, startingAge - 1);
+
   const points: NetWorthProjectionPoint[] = [
     {
+      // First point: estimated balance on Jan 1 of the current year.
+      age: jan1CurrentAge,
+      year: year0,
+      netWorth: round2(jan1CurrentBalance),
+      // Jan 1 dollars deflated forward to today's dollars.
+      netWorthReal: round2(jan1CurrentBalance * Math.pow(1 + inflation, elapsedFraction)),
+      income: round2(ytdIncome),
+      socialSecurity: round2(ytdSocialSecurity),
+      expenses: round2(ytdExpenses),
+      cashFlow: round2(ytdCashFlow),
+      retired: jan1CurrentAge >= retirementAge,
+    },
+    {
       age: startingAge,
-      // First point: Jan 1 of next year, at today's balance.
+      // Second point: Jan 1 of next year, at today's balance.
       year: year0 + 1,
       netWorth: round2(startBalance),
       netWorthReal: round2(startBalance),

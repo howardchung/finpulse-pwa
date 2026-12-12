@@ -276,7 +276,7 @@ export const FutureNetWorthView: React.FC<FutureNetWorthViewProps> = ({
             </thead>
             <tbody>
               {projection.points.map((point) => (
-                <tr key={point.age} style={point.retired ? { background: 'var(--surface-subtle)' } : undefined}>
+                <tr key={point.year} style={point.retired ? { background: 'var(--surface-subtle)' } : undefined}>
                   <td className="num" style={{ fontWeight: 600 }}>{point.year}</td>
                   <td className="text-right num">{point.age}</td>
                   <td className="text-right num" style={{ fontWeight: 700 }}>
@@ -345,6 +345,7 @@ export const FutureNetWorthView: React.FC<FutureNetWorthViewProps> = ({
             <li>Income before retirement, expenses at every age, and Social Security all rise with inflation.</li>
             <li>Investment growth is nominal; the green series deflates by cumulative inflation to show today's purchasing power.</li>
             <li>Balances are shown on Jan 1. Each row's cash flow is the year just completed, added after that year's growth (end-of-year saving).</li>
+            <li>The current-year row is an estimate: today's balance reversed through year-to-date income/expenses (scaled by the elapsed part of the year) and partial-year growth.</li>
             <li>Taxes, contribution limits, and changes in saving behavior are not modeled.</li>
           </ul>
         </div>
