@@ -1,4 +1,13 @@
 /* Scoped styles for Casey's Budget focused view */
+/* Standalone entry (src/caseys-budget/main.tsx) does not load src/styles.css,
+   so reset the default body margin here — otherwise an 8px white frame
+   shows around .caseys-budget-root. Background matches --bg below. */
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: #f6f4ef;
+}
 @keyframes cb-spin {
   to {
     transform: rotate(360deg);
