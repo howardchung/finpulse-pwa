@@ -1,8 +1,8 @@
 export interface GitHubStoreConfig {
-  repo: string; // e.g. "howardchung/finpulse-data"
+  repo: string; // e.g. "howardchung/data"
   token: string;
-  filePath: string;
-  branch?: string; // default "data"
+  filePath: string; // e.g. "finpulse-pwa/user.json"
+  branch?: string; // default "main"
   debounceMs?: number; // default 30_000 (30s)
   fetchImpl?: typeof fetch;
 }
@@ -19,7 +19,7 @@ export interface GitHubStore {
 
 export function createGitHubStore(config: GitHubStoreConfig): GitHubStore {
   const filePath = config.filePath;
-  const branch = config.branch || 'data';
+  const branch = config.branch || 'main';
   const debounceMs = Math.max(0, config.debounceMs ?? 30_000);
   const fetchImpl = config.fetchImpl || fetch;
 
@@ -36,8 +36,15 @@ export function createGitHubStore(config: GitHubStoreConfig): GitHubStore {
   let debounceTimer: NodeJS.Timeout | null = null;
   let pushInFlight: Promise<void> | null = null;
 
+  const encodeRepoPath = (p: string) =>
+    p
+      .split('/')
+      .filter(Boolean)
+      .map((seg) => encodeURIComponent(seg))
+      .join('/');
+
   const contentsUrl = () =>
-    `https://api.github.com/repos/${config.repo}/contents/${encodeURIComponent(filePath)}`;
+    `https://api.github.com/repos/${config.repo}/contents/${encodeRepoPath(filePath)}`;
 
   async function pull(): Promise<{ state: Record<string, unknown>; sha: string } | null> {
     const url = `${contentsUrl()}?ref=${encodeURIComponent(branch)}`;

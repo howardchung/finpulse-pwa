@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   refresh:
@@ -30,8 +30,9 @@ jobs:
 
       - name: Run SimpleFIN, King County & S&P 500 refresh
         env:
-          GITHUB_DATA_REPO: ${{ github.repository }}
-          GITHUB_DATA_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_DATA_BRANCH: data
+          GITHUB_DATA_REPO: howardchung/data
+          GITHUB_DATA_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+          GITHUB_DATA_BRANCH: main
+          GITHUB_DATA_PREFIX: finpulse-pwa
           SIMPLEFIN_ACCESS_URL: ${{ secrets.SIMPLEFIN_ACCESS_URL }}
         run: node dist-scripts/run-refresh.js

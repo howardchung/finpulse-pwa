@@ -20,7 +20,15 @@ import {
 import { createDemoState } from '../lib/demoData';
 import { fetchServerState } from '../lib/storage';
 import { mergeSimpleFinPayload } from '../lib/simplefin';
-import { extractGitHubConfigFromUrl } from '../lib/githubClient';
+import {
+  DEFAULT_GITHUB_BRANCH,
+  DEFAULT_GITHUB_PATH_PREFIX,
+  DEFAULT_GITHUB_REPO,
+  extractGitHubConfigFromUrl,
+  loadGitHubConfig,
+  triggerGitHubRefreshWorkflow,
+  WORKFLOW_GITHUB_REPO,
+} from '../lib/githubClient';
 import { buildKingCountyWhereClause, lookupKingCountyProperty } from '../lib/property';
 import {
   applyOwnerCategoryBudgets,
@@ -1802,17 +1810,18 @@ describe('per-owner synced split (synced-<owner>.json, ownership in user.json)',
   });
 
   // Integration: fetchServerState resolves owners from user.json and pulls
-  // each owner's synced-<owner>.json file.
+  // each owner's synced-<owner>.json file under finpulse-pwa/ in the data repo.
   const stubGitHubFiles = (files: Record<string, unknown>) => {
     vi.stubGlobal('localStorage', {
-      getItem: () => JSON.stringify({ repo: 'o/r', branch: 'data', token: 'tok' }),
+      getItem: () => JSON.stringify({ repo: 'howardchung/data', branch: 'main', token: 'tok' }),
       setItem: () => {},
       removeItem: () => {},
     });
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
-        const file = decodeURIComponent(new URL(url).pathname).split('/contents/')[1];
+        const rawPath = new URL(url).pathname.split('/contents/')[1];
+        const file = rawPath.split('/').map(decodeURIComponent).join('/');
         const data = files[file];
         if (!data) return new Response('Not Found', { status: 404 });
         return new Response(
@@ -1836,9 +1845,9 @@ describe('per-owner synced split (synced-<owner>.json, ownership in user.json)',
     const user = { ...extractUserState(state), revision: 9, owners: ['Alex'] };
     const synced = extractSyncedState(state);
     stubGitHubFiles({
-      'user.json': user,
-      'synced-default.json': { ...synced, revision: 3, snapshots: [] },
-      'synced-alex.json': {
+      'finpulse-pwa/user.json': user,
+      'finpulse-pwa/synced-default.json': { ...synced, revision: 3, snapshots: [] },
+      'finpulse-pwa/synced-alex.json': {
         ...synced,
         revision: 4,
         accounts: [],
@@ -1865,7 +1874,7 @@ describe('per-owner synced split (synced-<owner>.json, ownership in user.json)',
   it('fetchServerState composes user.json alone when no per-owner files exist', async () => {
     const demo = createDemoState(new Date('2026-06-15T12:00:00Z'));
     const user = { ...extractUserState(demo), revision: 2 };
-    stubGitHubFiles({ 'user.json': user });
+    stubGitHubFiles({ 'finpulse-pwa/user.json': user });
     try {
       const res = await fetchServerState();
       expect(res.exists).toBe(true);
@@ -1885,6 +1894,50 @@ describe('per-owner synced split (synced-<owner>.json, ownership in user.json)',
       const res = await fetchServerState();
       expect(res.exists).toBe(false);
       expect(res.state).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('defaults to howardchung/data@main (finpulse-pwa/), migrates legacy localStorage config, and dispatches workflows on howardchung/finpulse-pwa', async () => {
+    expect(DEFAULT_GITHUB_REPO).toBe('howardchung/data');
+    expect(DEFAULT_GITHUB_BRANCH).toBe('main');
+    expect(DEFAULT_GITHUB_PATH_PREFIX).toBe('finpulse-pwa');
+    expect(WORKFLOW_GITHUB_REPO).toBe('howardchung/finpulse-pwa');
+
+    vi.stubGlobal('localStorage', {
+      getItem: () =>
+        JSON.stringify({
+          repo: 'howardchung/finpulse-pwa',
+          branch: 'data',
+          token: 'github_pat_legacy',
+        }),
+      setItem: () => {},
+      removeItem: () => {},
+    });
+
+    const dispatchedUrls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        dispatchedUrls.push(url);
+        return new Response(null, { status: 204 });
+      })
+    );
+
+    try {
+      const migrated = loadGitHubConfig();
+      expect(migrated).toEqual({
+        repo: 'howardchung/data',
+        branch: 'main',
+        pathPrefix: 'finpulse-pwa',
+        token: 'github_pat_legacy',
+      });
+
+      await triggerGitHubRefreshWorkflow(migrated);
+      expect(dispatchedUrls).toEqual([
+        'https://api.github.com/repos/howardchung/finpulse-pwa/actions/workflows/daily-refresh.yml/dispatches',
+      ]);
     } finally {
       vi.unstubAllGlobals();
     }

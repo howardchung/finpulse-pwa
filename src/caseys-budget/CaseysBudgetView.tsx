@@ -36,6 +36,7 @@ import {
   buildOwnerFinanceDataFromAppState,
   extractAccountBalances,
   FINPULSE_BRANCH,
+  FINPULSE_PATH_PREFIX,
   FINPULSE_REPO,
   TARGET_OWNER,
 } from './lib/ownerApi';
@@ -593,7 +594,8 @@ export const CaseysBudgetView: React.FC<CaseysBudgetViewProps> = ({
               <p className="section-subtitle">
                 Enter a fine-grained GitHub Personal Access Token with{' '}
                 <strong>Contents: Read</strong> access to <code>{FINPULSE_REPO}</code> (branch{' '}
-                <code>{FINPULSE_BRANCH}</code>). Stored only in this browser&rsquo;s localStorage.
+                <code>{FINPULSE_BRANCH}</code>, directory <code>{FINPULSE_PATH_PREFIX}/</code>).
+                Stored only in this browser&rsquo;s localStorage.
               </p>
               <form onSubmit={handleSaveToken} className="modal-form">
                 <label className="tax-field">

@@ -138,7 +138,7 @@ export async function fetchSp500YtdFromGitHub<T = unknown>(): Promise<T> {
   }
   const pulled = await pullGitHubJson<T>('sp500-ytd.json');
   if (!pulled?.data) {
-    throw new Error('No sp500-ytd.json found yet on the data branch. Run the daily GitHub Actions workflow.');
+    throw new Error('No sp500-ytd.json found yet in the data repository. Run the daily GitHub Actions workflow.');
   }
   return pulled.data;
 }

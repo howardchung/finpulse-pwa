@@ -134,7 +134,7 @@ export function SpendingBreakdown({
 
       {needsToken && transactions.length === 0 ? (
         <div className="empty-state">
-          <p>Connect a GitHub token to load live bank balances and transactions from finpulse-pwa.</p>
+          <p>Connect a GitHub token to load live bank balances and transactions from howardchung/data.</p>
           {onConfigureToken && (
             <button type="button" className="btn-primary" onClick={onConfigureToken}>
               Connect GitHub Token

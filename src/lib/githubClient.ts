@@ -3,24 +3,73 @@ import type { UserState } from '../types';
 const GITHUB_CONFIG_KEY = 'finpulse_github_config_v1';
 
 export interface GitHubClientConfig {
-  repo: string; // e.g. "howardchung/finpulse-pwa"
-  branch: string; // e.g. "data"
+  repo: string; // e.g. "howardchung/data"
+  branch: string; // e.g. "main"
+  pathPrefix?: string; // e.g. "finpulse-pwa"
   token: string;
 }
 
-export const DEFAULT_GITHUB_REPO = 'howardchung/finpulse-pwa';
-export const DEFAULT_GITHUB_BRANCH = 'data';
+export const DEFAULT_GITHUB_REPO = 'howardchung/data';
+export const DEFAULT_GITHUB_BRANCH = 'main';
+export const DEFAULT_GITHUB_PATH_PREFIX = 'finpulse-pwa';
+export const WORKFLOW_GITHUB_REPO = 'howardchung/finpulse-pwa';
+
+const LEGACY_GITHUB_REPOS = new Set([
+  'howardchung/finpulse-pwa',
+  'howardchung/finpulse-data',
+]);
+
+function normalizeGitHubConfig(input: Partial<GitHubClientConfig>): GitHubClientConfig {
+  const rawRepo = (input.repo || '').trim();
+  const isLegacyRepo = LEGACY_GITHUB_REPOS.has(rawRepo);
+  const repo = !rawRepo || isLegacyRepo ? DEFAULT_GITHUB_REPO : rawRepo;
+
+  const rawBranch = (input.branch || '').trim();
+  const branch =
+    !rawBranch || (isLegacyRepo && rawBranch === 'data')
+      ? DEFAULT_GITHUB_BRANCH
+      : rawBranch;
+
+  const pathPrefix = (
+    input.pathPrefix !== undefined ? input.pathPrefix : DEFAULT_GITHUB_PATH_PREFIX
+  )
+    .trim()
+    .replace(/^\/+|\/+$/g, '');
+
+  return {
+    repo,
+    branch,
+    pathPrefix,
+    token: (input.token || '').trim(),
+  };
+}
+
+export function resolveGitHubFilePath(
+  filePath: string,
+  pathPrefix = DEFAULT_GITHUB_PATH_PREFIX
+): string {
+  const cleanFile = filePath.replace(/^\/+/, '');
+  const cleanPrefix = pathPrefix.trim().replace(/^\/+|\/+$/g, '');
+  if (!cleanPrefix || cleanFile.startsWith(`${cleanPrefix}/`)) {
+    return cleanFile;
+  }
+  return `${cleanPrefix}/${cleanFile}`;
+}
+
+function encodeRepoPath(repoPath: string): string {
+  return repoPath
+    .split('/')
+    .filter(Boolean)
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+}
 
 export function loadGitHubConfig(): GitHubClientConfig {
   try {
     const raw = localStorage.getItem(GITHUB_CONFIG_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<GitHubClientConfig>;
-      return {
-        repo: (parsed.repo || DEFAULT_GITHUB_REPO).trim(),
-        branch: (parsed.branch || DEFAULT_GITHUB_BRANCH).trim(),
-        token: (parsed.token || '').trim(),
-      };
+      return normalizeGitHubConfig(parsed);
     }
   } catch {
     // ignore storage errors
@@ -28,20 +77,15 @@ export function loadGitHubConfig(): GitHubClientConfig {
   return {
     repo: DEFAULT_GITHUB_REPO,
     branch: DEFAULT_GITHUB_BRANCH,
+    pathPrefix: DEFAULT_GITHUB_PATH_PREFIX,
     token: '',
   };
 }
 
 export function saveGitHubConfig(config: GitHubClientConfig): void {
   try {
-    localStorage.setItem(
-      GITHUB_CONFIG_KEY,
-      JSON.stringify({
-        repo: config.repo.trim() || DEFAULT_GITHUB_REPO,
-        branch: config.branch.trim() || DEFAULT_GITHUB_BRANCH,
-        token: config.token.trim(),
-      })
-    );
+    const normalized = normalizeGitHubConfig(config);
+    localStorage.setItem(GITHUB_CONFIG_KEY, JSON.stringify(normalized));
   } catch {
     // ignore storage errors
   }
@@ -239,7 +283,12 @@ export async function pullGitHubJson<T>(
     throw new Error('GitHub data connection is not configured.');
   }
 
-  const url = `https://api.github.com/repos/${config.repo}/contents/${encodeURIComponent(filePath)}?ref=${encodeURIComponent(config.branch)}`;
+  const resolvedPath = resolveGitHubFilePath(
+    filePath,
+    config.pathPrefix ?? DEFAULT_GITHUB_PATH_PREFIX
+  );
+  const shaKey = `${config.repo}@${config.branch}:${resolvedPath}`;
+  const url = `https://api.github.com/repos/${config.repo}/contents/${encodeRepoPath(resolvedPath)}?ref=${encodeURIComponent(config.branch)}`;
   const res = await fetch(url, {
     method: 'GET',
     headers: githubHeaders(config.token),
@@ -247,7 +296,7 @@ export async function pullGitHubJson<T>(
   });
 
   if (res.status === 404) {
-    cachedFileShas.delete(filePath);
+    cachedFileShas.delete(shaKey);
     return null;
   }
   if (!res.ok) {
@@ -261,7 +310,7 @@ export async function pullGitHubJson<T>(
   }
 
   const data = JSON.parse(decodeBase64Utf8(payload.content)) as T;
-  cachedFileShas.set(filePath, payload.sha);
+  cachedFileShas.set(shaKey, payload.sha);
   return { data, sha: payload.sha };
 }
 
@@ -276,6 +325,11 @@ async function pushGitHubJsonFile<T extends { revision?: number }>(
     throw new Error('GitHub data connection is not configured.');
   }
 
+  const resolvedPath = resolveGitHubFilePath(
+    filePath,
+    config.pathPrefix ?? DEFAULT_GITHUB_PATH_PREFIX
+  );
+  const shaKey = `${config.repo}@${config.branch}:${resolvedPath}`;
   const nextRevision = (typeof baseRevision === 'number' ? baseRevision : 0) + 1;
   const payloadToWrite: T = { ...payload, revision: nextRevision };
 
@@ -287,7 +341,7 @@ async function pushGitHubJsonFile<T extends { revision?: number }>(
     };
     if (sha) body.sha = sha;
 
-    const url = `https://api.github.com/repos/${config.repo}/contents/${encodeURIComponent(filePath)}`;
+    const url = `https://api.github.com/repos/${config.repo}/contents/${encodeRepoPath(resolvedPath)}`;
     return fetch(url, {
       method: 'PUT',
       headers: {
@@ -298,7 +352,7 @@ async function pushGitHubJsonFile<T extends { revision?: number }>(
     });
   };
 
-  if (!cachedFileShas.has(filePath)) {
+  if (!cachedFileShas.has(shaKey)) {
     try {
       await pullGitHubJson<T>(filePath, config);
     } catch {
@@ -306,7 +360,7 @@ async function pushGitHubJsonFile<T extends { revision?: number }>(
     }
   }
 
-  let res = await attemptPut(cachedFileShas.get(filePath) || null);
+  let res = await attemptPut(cachedFileShas.get(shaKey) || null);
   if (res.status === 409) {
     // Refresh SHA once and retry
     const latest = await pullGitHubJson<T>(filePath, config);
@@ -322,7 +376,7 @@ async function pushGitHubJsonFile<T extends { revision?: number }>(
 
   const saved = (await res.json()) as { content?: { sha?: string } };
   if (saved.content?.sha) {
-    cachedFileShas.set(filePath, saved.content.sha);
+    cachedFileShas.set(shaKey, saved.content.sha);
   }
 
   return {
@@ -347,12 +401,13 @@ export async function pushGitHubUserState(
 }
 
 export async function triggerGitHubRefreshWorkflow(
-  config = loadGitHubConfig()
+  config = loadGitHubConfig(),
+  workflowRepo = WORKFLOW_GITHUB_REPO
 ): Promise<void> {
   if (!isGitHubConfigured(config)) {
     throw new Error('GitHub token is required to trigger the refresh workflow.');
   }
-  const url = `https://api.github.com/repos/${config.repo}/actions/workflows/daily-refresh.yml/dispatches`;
+  const url = `https://api.github.com/repos/${workflowRepo}/actions/workflows/daily-refresh.yml/dispatches`;
   const res = await fetch(url, {
     method: 'POST',
     headers: {
@@ -366,7 +421,7 @@ export async function triggerGitHubRefreshWorkflow(
     const text = await res.text().catch(() => '');
     throw new Error(
       res.status === 403
-        ? 'Your GitHub token needs Actions (Read & Write) permission to trigger workflows.'
+        ? `Your GitHub token needs Actions (Read & Write) permission on ${workflowRepo} to trigger workflows.`
         : `Failed to trigger workflow (HTTP ${res.status}): ${text.slice(0, 160)}`
     );
   }

@@ -1,5 +1,8 @@
 import type { AppState, SyncedState, UserState } from '../../types';
 import {
+  DEFAULT_GITHUB_BRANCH,
+  DEFAULT_GITHUB_PATH_PREFIX,
+  DEFAULT_GITHUB_REPO,
   isGitHubConfigured,
   pullGitHubJson,
   USER_DATA_FILE,
@@ -12,8 +15,9 @@ import {
 } from '../../lib/stateSplit';
 import type { BudgetItem } from './sheet';
 
-export const FINPULSE_REPO = 'howardchung/finpulse-pwa';
-export const FINPULSE_BRANCH = 'data';
+export const FINPULSE_REPO = DEFAULT_GITHUB_REPO;
+export const FINPULSE_BRANCH = DEFAULT_GITHUB_BRANCH;
+export const FINPULSE_PATH_PREFIX = DEFAULT_GITHUB_PATH_PREFIX;
 
 /**
  * The owner Casey's Budget always displays. This is intentionally NOT

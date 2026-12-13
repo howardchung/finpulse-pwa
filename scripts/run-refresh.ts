@@ -65,27 +65,36 @@ async function refreshPropertyValues(
 /**
  * Daily GitHub Actions refresh runner (per-owner synced split):
  * 1. Pulls `user.json` (read-only — it owns account ownership and the owner
- *    list) and each owner's `synced-<owner>.json`, merging them into one
- *    combined state.
+ *    list) and each owner's `synced-<owner>.json` from the data repo
+ *    (under `GITHUB_DATA_PREFIX/`, default `finpulse-pwa/`), merging them into
+ *    one combined state.
  * 2. Re-fetches King County Assessor valuations for every property account in
  *    the combined state.
  * 3. Syncs SimpleFIN, then splits the result back per owner (ownership from
  *    `user.json`) and pushes each `synced-<owner>.json` with its own bumped
  *    revision. Never writes `user.json` (owned exclusively by the PWA).
  * 4. Fetches S&P 500 (^GSPC) YTD data and commits `sp500-ytd.json` to the
- *    `data` branch.
+ *    data repo.
  */
 async function main(): Promise<void> {
-  const repo = (process.env.GITHUB_DATA_REPO || '').trim();
-  const token = (process.env.GITHUB_DATA_TOKEN || '').trim();
-  const branch = (process.env.GITHUB_DATA_BRANCH || 'data').trim();
+  const repo = (process.env.GITHUB_DATA_REPO || 'howardchung/data').trim();
+  const token = (process.env.GITHUB_DATA_TOKEN || process.env.DATA_REPO_TOKEN || '').trim();
+  const branch = (process.env.GITHUB_DATA_BRANCH || 'main').trim();
+  const pathPrefix = (
+    process.env.GITHUB_DATA_PREFIX !== undefined
+      ? process.env.GITHUB_DATA_PREFIX
+      : 'finpulse-pwa'
+  )
+    .trim()
+    .replace(/^\/+|\/+$/g, '');
   if (!repo || !token) {
     throw new Error('GITHUB_DATA_REPO and GITHUB_DATA_TOKEN environment variables are required.');
   }
 
+  const dataPath = (file: string) => (pathPrefix ? `${pathPrefix}/${file}` : file);
   const dateStamp = new Date().toISOString().slice(0, 10);
 
-  const userStore = createGitHubStore({ repo, token, filePath: 'user.json', branch });
+  const userStore = createGitHubStore({ repo, token, filePath: dataPath('user.json'), branch });
   const storesByOwner = new Map<string, GitHubStore>();
   const storeForOwner = (owner: string, owners: readonly string[]): GitHubStore => {
     let store = storesByOwner.get(owner);
@@ -93,7 +102,7 @@ async function main(): Promise<void> {
       store = createGitHubStore({
         repo,
         token,
-        filePath: syncedFileForOwner(owner, owners),
+        filePath: dataPath(syncedFileForOwner(owner, owners)),
         branch,
       });
       storesByOwner.set(owner, store);
@@ -101,7 +110,7 @@ async function main(): Promise<void> {
     return store;
   };
 
-  console.log(`[Refresh] Pulling user.json from ${repo}@${branch}...`);
+  console.log(`[Refresh] Pulling ${dataPath('user.json')} from ${repo}@${branch}...`);
   const pulledUser = await userStore.pull();
   const userHint: PersistedUserState | null = pulledUser?.state
     ? (pulledUser.state as unknown as PersistedUserState)
@@ -180,7 +189,7 @@ async function main(): Promise<void> {
     for (const part of splitParts) {
       const nextRevision = (prevRevisionByOwner.get(part.owner) ?? 0) + 1;
       const nextSynced: PersistedSyncedState = { ...part.state, revision: nextRevision };
-      const filePath = syncedFileForOwner(part.owner, owners);
+      const filePath = dataPath(syncedFileForOwner(part.owner, owners));
       console.log(
         `[Refresh] Pushing ${filePath} (${nextSynced.accounts.length} accounts, ${nextSynced.transactions.length} transactions, ${nextSynced.pendingTransactions?.length ?? 0} pending transactions in separate list, rev ${nextRevision})...`
       );
@@ -193,7 +202,8 @@ async function main(): Promise<void> {
   }
 
   // S&P 500 YTD refresh
-  const sp500Store = createGitHubStore({ repo, token, filePath: 'sp500-ytd.json', branch });
+  const sp500Path = dataPath('sp500-ytd.json');
+  const sp500Store = createGitHubStore({ repo, token, filePath: sp500Path, branch });
   console.log('[Refresh] Fetching S&P 500 (^GSPC) YTD data...');
   const sp500 = await fetchSp500Ytd();
   await sp500Store.push(
@@ -201,7 +211,7 @@ async function main(): Promise<void> {
     `Daily S&P 500 YTD refresh (${dateStamp}: ${sp500.ytdReturnPct >= 0 ? '+' : ''}${sp500.ytdReturnPct}%)`
   );
   console.log(
-    `[Refresh] sp500-ytd.json updated (^GSPC ${sp500.basePrice} -> ${sp500.currentPrice}, ${sp500.ytdReturnPct >= 0 ? '+' : ''}${sp500.ytdReturnPct}%)`
+    `[Refresh] ${sp500Path} updated (^GSPC ${sp500.basePrice} -> ${sp500.currentPrice}, ${sp500.ytdReturnPct >= 0 ? '+' : ''}${sp500.ytdReturnPct}%)`
   );
 }
 
