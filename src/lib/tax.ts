@@ -193,6 +193,19 @@ export function extractYtdTaxMetrics(
   for (const tx of yearTxs) {
     months.add(tx.date.slice(0, 7));
     const cat = catMap.get(tx.categoryId);
+    // Tax payments are categorized as Transfers & Payments (there is no
+    // Taxes category), but IRS estimated payments still count as tracked
+    // estimated payments toward withholding. Legacy/custom categories
+    // carrying the tax_paid tag are honored too.
+    if (tx.amount < 0) {
+      const taxText = `${tx.description} ${tx.payee} ${tx.merchant}`.toLowerCase();
+      if (
+        cat?.taxTag === 'tax_paid' ||
+        /irs\s+(?:usataxpymt|tax payment)|usataxpymt/.test(taxText)
+      ) {
+        taxesPaid += Math.abs(tx.amount);
+      }
+    }
     if (!cat || cat.kind === 'transfer') continue;
 
     if (cat.taxTag === 'w2' && tx.amount > 0) {
@@ -212,8 +225,6 @@ export function extractYtdTaxMetrics(
       businessExpenses += Math.abs(tx.amount);
     } else if (cat.taxTag === 'charity' && tx.amount < 0) {
       charityDonations += Math.abs(tx.amount);
-    } else if (cat.taxTag === 'tax_paid' && tx.amount < 0) {
-      taxesPaid += Math.abs(tx.amount);
     }
   }
 

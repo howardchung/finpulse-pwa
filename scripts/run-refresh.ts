@@ -80,7 +80,6 @@ const DATA_DIR = 'finpulse-pwa';
 async function main(): Promise<void> {
   const repo = (process.env.GITHUB_DATA_REPO || 'howardchung/data').trim();
   const token = (process.env.GITHUB_DATA_TOKEN || process.env.DATA_REPO_TOKEN || '').trim();
-  const branch = (process.env.GITHUB_DATA_BRANCH || 'main').trim();
   if (!repo || !token) {
     throw new Error('GITHUB_DATA_REPO and GITHUB_DATA_TOKEN environment variables are required.');
   }
@@ -88,7 +87,7 @@ async function main(): Promise<void> {
   const dataPath = (file: string) => `${DATA_DIR}/${file}`;
   const dateStamp = new Date().toISOString().slice(0, 10);
 
-  const userStore = createGitHubStore({ repo, token, filePath: dataPath('user.json'), branch });
+  const userStore = createGitHubStore({ repo, token, filePath: dataPath('user.json') });
   const storesByOwner = new Map<string, GitHubStore>();
   const storeForOwner = (owner: string, owners: readonly string[]): GitHubStore => {
     let store = storesByOwner.get(owner);
@@ -97,14 +96,13 @@ async function main(): Promise<void> {
         repo,
         token,
         filePath: dataPath(syncedFileForOwner(owner, owners)),
-        branch,
       });
       storesByOwner.set(owner, store);
     }
     return store;
   };
 
-  console.log(`[Refresh] Pulling ${dataPath('user.json')} from ${repo}@${branch}...`);
+  console.log(`[Refresh] Pulling ${dataPath('user.json')} from ${repo}...`);
   const pulledUser = await userStore.pull();
   const userHint: PersistedUserState | null = pulledUser?.state
     ? (pulledUser.state as unknown as PersistedUserState)
@@ -197,7 +195,7 @@ async function main(): Promise<void> {
 
   // S&P 500 YTD refresh
   const sp500Path = dataPath('sp500-ytd.json');
-  const sp500Store = createGitHubStore({ repo, token, filePath: sp500Path, branch });
+  const sp500Store = createGitHubStore({ repo, token, filePath: sp500Path });
   console.log('[Refresh] Fetching S&P 500 (^GSPC) YTD data...');
   const sp500 = await fetchSp500Ytd();
   await sp500Store.push(

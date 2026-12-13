@@ -32,6 +32,5 @@ jobs:
         env:
           GITHUB_DATA_REPO: howardchung/data
           GITHUB_DATA_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
-          GITHUB_DATA_BRANCH: main
           SIMPLEFIN_ACCESS_URL: ${{ secrets.SIMPLEFIN_ACCESS_URL }}
         run: node dist-scripts/run-refresh.js
