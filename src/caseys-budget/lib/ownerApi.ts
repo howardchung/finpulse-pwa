@@ -355,6 +355,29 @@ export interface SpendingSummary {
   categories: SpendingCategoryRow[];
 }
 
+// Taxes are tracked separately (tax set-aside target, Bills checklist, Tax
+// Estimator), so they are excluded from Spending by Category entirely: no
+// Taxes row and no contribution to its target/actual totals. This only
+// affects aggregateSpending, which solely feeds that section — other views
+// receive budget items/transactions unfiltered.
+const TAXES_CATEGORY_IDS = new Set(['taxes_paid', 'tax_paid', 'taxes']);
+const TAXES_CATEGORY_NAMES = new Set(['taxes', 'taxes paid']);
+
+function isTaxesCategory(categoryId: string, categoryName?: string): boolean {
+  return (
+    TAXES_CATEGORY_IDS.has(categoryId.trim().toLowerCase()) ||
+    TAXES_CATEGORY_NAMES.has((categoryName ?? '').trim().toLowerCase())
+  );
+}
+
+function isTaxesBudgetItem(item: BudgetItem): boolean {
+  return (
+    TAXES_CATEGORY_NAMES.has(item.type.trim().toLowerCase()) ||
+    TAXES_CATEGORY_NAMES.has(item.rocketCategory.trim().toLowerCase()) ||
+    TAXES_CATEGORY_NAMES.has(item.name.trim().toLowerCase())
+  );
+}
+
 // Map FinPulse categoryId -> Budget sheet Column M (Category) names (lowercased, supporting legacy aliases)
 const CATEGORY_TO_BUDGET_KEYS: Record<string, string[]> = {
   business_exp: ['business'],
@@ -365,7 +388,6 @@ const CATEGORY_TO_BUDGET_KEYS: Record<string, string[]> = {
   transport: ['transportation', 'auto & transport'],
   entertainment: ['entertainment', 'entertainment & rec.'],
   travel: ['travel', 'travel & vacation'],
-  taxes_paid: ['taxes'],
   other: ['other expenses', 'other'],
 };
 
@@ -378,7 +400,6 @@ const CANONICAL_CATEGORY_NAMES: Record<string, string> = {
   transport: 'Transportation',
   entertainment: 'Entertainment',
   travel: 'Travel',
-  taxes_paid: 'Taxes',
   other: 'Other Expenses',
 };
 
@@ -429,6 +450,7 @@ export function aggregateSpending(
   for (const item of budgetItems) {
     const type = item.type.trim().toLowerCase();
     if (type === 'income') continue;
+    if (isTaxesBudgetItem(item)) continue;
     const catKey = item.rocketCategory.trim().toLowerCase();
     if (catKey) {
       budgetMonthlyTargets.set(catKey, (budgetMonthlyTargets.get(catKey) ?? 0) + item.monthly);
@@ -456,14 +478,15 @@ export function aggregateSpending(
     const ym = tx.date?.slice(0, 7);
     if (!ym || !windowSet.has(ym)) continue;
 
+    const cid = tx.categoryId || 'uncategorized';
+    const cname = tx.categoryName || CANONICAL_CATEGORY_NAMES[cid] || 'Uncategorized';
+    if (isTaxesCategory(cid, cname)) continue;
+
     if (tx.categoryKind === 'income') {
       totalIncome += tx.amount;
       continue;
     }
     if (tx.categoryKind !== 'expense') continue;
-
-    const cid = tx.categoryId || 'uncategorized';
-    const cname = tx.categoryName || CANONICAL_CATEGORY_NAMES[cid] || 'Uncategorized';
     const existing = catTxMap.get(cid);
     const spent = -tx.amount; // expenses are negative in SimpleFIN
 
