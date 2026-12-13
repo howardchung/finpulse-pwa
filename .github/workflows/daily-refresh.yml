@@ -33,6 +33,5 @@ jobs:
           GITHUB_DATA_REPO: howardchung/data
           GITHUB_DATA_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
           GITHUB_DATA_BRANCH: main
-          GITHUB_DATA_PREFIX: finpulse-pwa
           SIMPLEFIN_ACCESS_URL: ${{ secrets.SIMPLEFIN_ACCESS_URL }}
         run: node dist-scripts/run-refresh.js

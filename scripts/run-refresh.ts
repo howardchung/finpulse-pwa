@@ -62,12 +62,13 @@ async function refreshPropertyValues(
   return propertyValues;
 }
 
+const DATA_DIR = 'finpulse-pwa';
+
 /**
  * Daily GitHub Actions refresh runner (per-owner synced split):
  * 1. Pulls `user.json` (read-only — it owns account ownership and the owner
- *    list) and each owner's `synced-<owner>.json` from the data repo
- *    (under `GITHUB_DATA_PREFIX/`, default `finpulse-pwa/`), merging them into
- *    one combined state.
+ *    list) and each owner's `synced-<owner>.json` from `finpulse-pwa/` in the
+ *    data repo, merging them into one combined state.
  * 2. Re-fetches King County Assessor valuations for every property account in
  *    the combined state.
  * 3. Syncs SimpleFIN, then splits the result back per owner (ownership from
@@ -80,18 +81,11 @@ async function main(): Promise<void> {
   const repo = (process.env.GITHUB_DATA_REPO || 'howardchung/data').trim();
   const token = (process.env.GITHUB_DATA_TOKEN || process.env.DATA_REPO_TOKEN || '').trim();
   const branch = (process.env.GITHUB_DATA_BRANCH || 'main').trim();
-  const pathPrefix = (
-    process.env.GITHUB_DATA_PREFIX !== undefined
-      ? process.env.GITHUB_DATA_PREFIX
-      : 'finpulse-pwa'
-  )
-    .trim()
-    .replace(/^\/+|\/+$/g, '');
   if (!repo || !token) {
     throw new Error('GITHUB_DATA_REPO and GITHUB_DATA_TOKEN environment variables are required.');
   }
 
-  const dataPath = (file: string) => (pathPrefix ? `${pathPrefix}/${file}` : file);
+  const dataPath = (file: string) => `${DATA_DIR}/${file}`;
   const dateStamp = new Date().toISOString().slice(0, 10);
 
   const userStore = createGitHubStore({ repo, token, filePath: dataPath('user.json'), branch });
