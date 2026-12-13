@@ -263,6 +263,47 @@ export interface PersonalCheckingReserve {
   unscheduledItems: ReserveLineItem[];
 }
 
+export interface PersonalOutflowBreakdown {
+  total: number;
+  monthlyBills: number;
+  ongoingSpend: number;
+  reserveMonthly: number;
+}
+
+function isPersonalReserveItem(item: BudgetItem): boolean {
+  if (item.type.trim().toLowerCase() !== 'personal') return false;
+  const cad = item.cadence.trim().toLowerCase();
+  if (cad === 'monthly') return false;
+  const isPersonalSaving = item.account.trim().toLowerCase() === 'personalsaving';
+  const isNonMonthly = cad !== 'ongoing';
+  return isPersonalSaving || isNonMonthly;
+}
+
+export function getPersonalOutflowBreakdown(items: BudgetItem[]): PersonalOutflowBreakdown {
+  let monthlyBills = 0;
+  let ongoingSpend = 0;
+  let reserveMonthly = 0;
+
+  for (const item of items) {
+    if (item.type.trim().toLowerCase() !== 'personal') continue;
+    const cad = item.cadence.trim().toLowerCase();
+    if (cad === 'monthly') {
+      monthlyBills += item.monthly;
+    } else if (isPersonalReserveItem(item)) {
+      reserveMonthly += item.monthly;
+    } else {
+      ongoingSpend += item.monthly;
+    }
+  }
+
+  return {
+    total: monthlyBills + ongoingSpend + reserveMonthly,
+    monthlyBills,
+    ongoingSpend,
+    reserveMonthly,
+  };
+}
+
 export function getPersonalCheckingReserve(
   items: BudgetItem[],
   monthIndex0: number,
@@ -272,16 +313,8 @@ export function getPersonalCheckingReserve(
   const unscheduledItems: ReserveLineItem[] = [];
 
   for (const item of items) {
-    if (item.type.toLowerCase() !== 'personal') continue;
     if (item.monthly <= 0) continue;
-
-    const cad = item.cadence.trim().toLowerCase();
-    if (cad === 'monthly') continue;
-
-    const isPersonalSaving = item.account.trim().toLowerCase() === 'personalsaving';
-    const isNonMonthly = cad !== 'ongoing';
-
-    if (!isPersonalSaving && !isNonMonthly) continue;
+    if (!isPersonalReserveItem(item)) continue;
 
     const dueMonths = getDueMonths(item.when, item.cadence);
     if (dueMonths.length > 0) {

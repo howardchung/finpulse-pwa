@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ArrowRightLeft,
+  ArrowDown,
+  ArrowRight,
   BarChart3,
   Calculator,
   CheckSquare,
@@ -31,7 +32,7 @@ import {
   SPREADSHEET_LINK,
   type BudgetData,
 } from './lib/sheet';
-import { getPersonalCheckingReserve } from './lib/bills';
+import { getPersonalCheckingReserve, getPersonalOutflowBreakdown } from './lib/bills';
 import {
   buildOwnerFinanceDataFromAppState,
   extractAccountBalances,
@@ -135,6 +136,11 @@ export const CaseysBudgetView: React.FC<CaseysBudgetViewProps> = ({
   const personalReserve = useMemo(
     () => (data ? getPersonalCheckingReserve(data.items, currentMonthIndex, currentYear) : null),
     [data, currentMonthIndex, currentYear]
+  );
+
+  const personalOutflows = useMemo(
+    () => (data ? getPersonalOutflowBreakdown(data.items) : null),
+    [data]
   );
 
   const liveBalances = useMemo(
@@ -333,8 +339,8 @@ export const CaseysBudgetView: React.FC<CaseysBudgetViewProps> = ({
             </div>
           ) : data ? (
             <>
-              <section id="targets" className="hero-grid" aria-label="Monthly balance targets">
-                <article className="hero-card hero-card-primary">
+              <section id="targets" className="flow-hero" aria-label="Monthly cash flow and balance targets">
+                <article className="hero-card hero-card-primary flow-account-card">
                   <div className="hero-card-eyebrow">
                     <Landmark size={16} aria-hidden="true" />
                     <span>Business Checking vs. Target</span>
@@ -392,33 +398,101 @@ export const CaseysBudgetView: React.FC<CaseysBudgetViewProps> = ({
                     </div>
                   )}
                   <p className="hero-caption">{data.targetEndOfMonthNote}</p>
-                  <div className="hero-breakdown">
-                    <span>Business {formatCurrency(data.businessMonthlyTotal)}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>Personal {formatCurrency(data.transferToPersonal)}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>Taxes {formatCurrency(data.taxesMonthlyTotal ?? 0)}</span>
-                  </div>
+
+                  {(() => {
+                    const total = data.targetEndOfMonthBalance;
+                    const biz = data.businessMonthlyTotal;
+                    const tax = data.taxesMonthlyTotal ?? 0;
+                    const xfer = data.transferToPersonal;
+                    const pctOf = (v: number) => (total > 0 ? Math.round((v / total) * 100) : 0);
+                    const widthOf = (v: number) => (total > 0 ? (v / total) * 100 : 0);
+
+                    return (
+                      <div className="flow-outflows flow-outflows-light">
+                        <div className="flow-outflows-header">
+                          <span>Monthly outflows</span>
+                          <span>{formatCurrency(total)}/mo</span>
+                        </div>
+                        <div className="flow-seg-bar flow-seg-bar-light" aria-hidden="true">
+                          {biz > 0 && (
+                            <span
+                              className="flow-seg flow-seg-biz"
+                              style={{ width: `${widthOf(biz)}%` }}
+                            />
+                          )}
+                          {tax > 0 && (
+                            <span
+                              className="flow-seg flow-seg-tax"
+                              style={{ width: `${widthOf(tax)}%` }}
+                            />
+                          )}
+                          {xfer > 0 && (
+                            <span
+                              className="flow-seg flow-seg-xfer"
+                              style={{ width: `${widthOf(xfer)}%` }}
+                            />
+                          )}
+                        </div>
+                        <div className="flow-outflow-list">
+                          <div className="flow-outflow-row">
+                            <span className="flow-outflow-label">
+                              <span className="flow-dot flow-dot-biz" aria-hidden="true" />
+                              Business expenses
+                            </span>
+                            <span className="flow-outflow-val">
+                              {formatCurrency(biz)}
+                              <span className="flow-outflow-pct">{pctOf(biz)}%</span>
+                            </span>
+                          </div>
+                          <div className="flow-outflow-row">
+                            <span className="flow-outflow-label">
+                              <span className="flow-dot flow-dot-tax" aria-hidden="true" />
+                              Taxes set-aside
+                            </span>
+                            <span className="flow-outflow-val">
+                              {formatCurrency(tax)}
+                              <span className="flow-outflow-pct">{pctOf(tax)}%</span>
+                            </span>
+                          </div>
+                          <div className="flow-outflow-row flow-outflow-row-highlight">
+                            <span className="flow-outflow-label">
+                              <span className="flow-dot flow-dot-xfer" aria-hidden="true" />
+                              Transfer to Personal
+                            </span>
+                            <span className="flow-outflow-val">
+                              {formatCurrency(xfer)}
+                              <span className="flow-outflow-pct">{pctOf(xfer)}%</span>
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </article>
 
-                <article className="hero-card hero-card-transfer">
-                  <div className="hero-card-eyebrow">
-                    <ArrowRightLeft size={16} aria-hidden="true" />
-                    <span>Start-of-Month Personal Transfer</span>
+                <div
+                  className="flow-bridge"
+                  role="region"
+                  aria-label="Start-of-month personal transfer"
+                  title={data.transferToPersonalNote}
+                >
+                  <span className="flow-bridge-line" aria-hidden="true" />
+                  <div className="flow-bridge-pill">
+                    <span className="flow-bridge-eyebrow">Start of month</span>
+                    <span className="flow-bridge-amount">
+                      {formatCurrency(data.transferToPersonal)}
+                    </span>
+                    <span className="flow-bridge-dir">
+                      <span>Transfer</span>
+                      <ArrowRight size={14} className="flow-arrow-desktop" aria-hidden="true" />
+                      <ArrowDown size={14} className="flow-arrow-mobile" aria-hidden="true" />
+                    </span>
                   </div>
-                  <div className="hero-amount hero-amount-dark">
-                    {formatCurrency(data.transferToPersonal)}
-                  </div>
-                  <p className="hero-caption hero-caption-dark">
-                    {data.transferToPersonalNote}
-                  </p>
-                  <div className="hero-breakdown hero-breakdown-dark">
-                    <span>From Business Checking → Personal Account</span>
-                  </div>
-                </article>
+                  <span className="flow-bridge-line" aria-hidden="true" />
+                </div>
 
                 {personalReserve && (
-                  <article className="hero-card hero-card-reserve">
+                  <article className="hero-card hero-card-reserve flow-account-card">
                     <div className="hero-card-eyebrow hero-eyebrow-reserve">
                       <PiggyBank size={16} aria-hidden="true" />
                       <span>Personal Checking vs. {personalReserve.monthName} Target</span>
@@ -486,6 +560,83 @@ export const CaseysBudgetView: React.FC<CaseysBudgetViewProps> = ({
                         ? ` (+${formatCurrency(personalReserve.unscheduledMonthlyTotal)}/mo for unscheduled items)`
                         : ''}
                     </p>
+
+                    {personalOutflows && personalOutflows.total > 0 && (() => {
+                      const total = personalOutflows.total;
+                      const bills = personalOutflows.monthlyBills;
+                      const ongoing = personalOutflows.ongoingSpend;
+                      const reserve = personalOutflows.reserveMonthly;
+                      const pctOf = (v: number) => (total > 0 ? Math.round((v / total) * 100) : 0);
+                      const widthOf = (v: number) => (total > 0 ? (v / total) * 100 : 0);
+
+                      return (
+                        <div className="flow-outflows flow-outflows-dark">
+                          <div className="flow-outflows-header">
+                            <span>Monthly outflows (from transfer)</span>
+                            <span>{formatCurrency(total)}/mo</span>
+                          </div>
+                          <div className="flow-seg-bar" aria-hidden="true">
+                            {bills > 0 && (
+                              <span
+                                className="flow-seg flow-seg-bills"
+                                style={{ width: `${widthOf(bills)}%` }}
+                              />
+                            )}
+                            {ongoing > 0 && (
+                              <span
+                                className="flow-seg flow-seg-ongoing"
+                                style={{ width: `${widthOf(ongoing)}%` }}
+                              />
+                            )}
+                            {reserve > 0 && (
+                              <span
+                                className="flow-seg flow-seg-reserve"
+                                style={{ width: `${widthOf(reserve)}%` }}
+                              />
+                            )}
+                          </div>
+                          <div className="flow-outflow-list">
+                            {bills > 0 && (
+                              <div className="flow-outflow-row">
+                                <span className="flow-outflow-label">
+                                  <span className="flow-dot flow-dot-bills" aria-hidden="true" />
+                                  Monthly bills
+                                </span>
+                                <span className="flow-outflow-val">
+                                  {formatCurrency(bills)}
+                                  <span className="flow-outflow-pct">{pctOf(bills)}%</span>
+                                </span>
+                              </div>
+                            )}
+                            {ongoing > 0 && (
+                              <div className="flow-outflow-row">
+                                <span className="flow-outflow-label">
+                                  <span className="flow-dot flow-dot-ongoing" aria-hidden="true" />
+                                  Ongoing spend
+                                </span>
+                                <span className="flow-outflow-val">
+                                  {formatCurrency(ongoing)}
+                                  <span className="flow-outflow-pct">{pctOf(ongoing)}%</span>
+                                </span>
+                              </div>
+                            )}
+                            {reserve > 0 && (
+                              <div className="flow-outflow-row">
+                                <span className="flow-outflow-label">
+                                  <span className="flow-dot flow-dot-reserve" aria-hidden="true" />
+                                  Non-monthly reserve
+                                </span>
+                                <span className="flow-outflow-val">
+                                  +{formatCurrency(reserve)}
+                                  <span className="flow-outflow-pct">{pctOf(reserve)}%</span>
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
+
                     <div className="hero-breakdown hero-breakdown-dark hero-breakdown-action">
                       <button
                         type="button"
