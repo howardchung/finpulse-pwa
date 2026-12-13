@@ -145,7 +145,7 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
         </form>
 
         <div className="table-wrap">
-          <table>
+          <table className="categories-table">
             <thead>
               <tr>
                 <th>Category</th>
@@ -170,8 +170,8 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
                     {cat.kind === 'expense' ? (
                       <input
                         type="number"
-                        className="input num"
-                        style={{ width: 92, padding: '4px 8px', textAlign: 'right' }}
+                        className="input num category-budget-input"
+                        style={{ padding: '4px 8px', textAlign: 'right' }}
                         placeholder="—"
                         value={cat.monthlyBudget ?? ''}
                         onChange={(e) => {
@@ -264,7 +264,7 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
         </form>
 
         <div className="table-wrap">
-          <table>
+          <table className="categories-table">
             <thead>
               <tr>
                 <th>If description / merchant contains</th>
@@ -284,7 +284,7 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
                   const cat = catMap.get(rule.categoryId);
                   return (
                     <tr key={rule.id}>
-                      <td style={{ fontFamily: 'monospace', fontWeight: 600 }}>{rule.pattern}</td>
+                      <td className="categories-pattern-cell" style={{ fontFamily: 'monospace', fontWeight: 600 }}>{rule.pattern}</td>
                       <td>
                         <span className="badge">
                           <span
@@ -322,7 +322,16 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
           <button
             type="button"
             className="btn btn-ghost btn-sm"
-            style={{ padding: '4px 0', fontWeight: 600, fontSize: 13 }}
+            style={{
+              padding: '4px 0',
+              fontWeight: 600,
+              fontSize: 13,
+              // .btn is white-space: nowrap; this label is long single-line
+              // text that overflows narrow cards, so let it wrap.
+              whiteSpace: 'normal',
+              textAlign: 'left',
+              maxWidth: '100%',
+            }}
             onClick={() => setShowDefaultRules((v) => !v)}
           >
             {showDefaultRules ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
@@ -354,7 +363,7 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
                 />
               </div>
               <div className="table-wrap" style={{ maxHeight: 320, overflowY: 'auto' }}>
-                <table>
+                <table className="categories-table">
                   <thead>
                     <tr>
                       <th>Keyword</th>
@@ -367,7 +376,7 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
                       const cat = catMap.get(rule.categoryId);
                       return (
                         <tr key={rule.id}>
-                          <td style={{ fontFamily: 'monospace', fontSize: 12 }}>{rule.pattern}</td>
+                          <td className="categories-pattern-cell" style={{ fontFamily: 'monospace', fontSize: 12 }}>{rule.pattern}</td>
                           <td>
                             <span className="badge">
                               <span

@@ -400,10 +400,20 @@ body {
   gap: 20px;
 }
 
+/* Grid children must be allowed to shrink below their content's min-content
+   size, otherwise wide content (e.g. tables) expands the track past the
+   viewport instead of scrolling/clipping inside the card. */
+.grid-2 > *,
+.grid-3-2 > * {
+  min-width: 0;
+}
+
 @media (max-width: 1024px) {
   .grid-2,
   .grid-3-2 {
-    grid-template-columns: 1fr;
+    /* minmax(0, ...) — not bare 1fr, whose automatic minimum is the items'
+       min-content and blows the single column out to the widest table. */
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -509,6 +519,50 @@ body {
 /* Tables */
 .table-wrap {
   overflow-x: auto;
+  max-width: 100%;
+}
+
+.category-budget-input {
+  width: 76px;
+}
+
+/* Categories & Rules tables fit within narrow cards instead of requiring
+   sideways scrolling: tighter cell padding, headers may wrap, and long
+   unbroken rule patterns/keywords wrap instead of forcing column width. */
+@media (max-width: 640px) {
+  .card {
+    padding: 16px;
+  }
+
+  .categories-table th,
+  .categories-table td {
+    padding: 8px 6px;
+  }
+
+  .categories-table td {
+    font-size: 12px;
+  }
+
+  .category-budget-input {
+    width: 68px;
+  }
+
+  .categories-table th {
+    white-space: normal;
+  }
+
+  .categories-table .badge {
+    padding: 2px 6px;
+  }
+
+  .categories-table .btn-sm {
+    padding: 5px 6px;
+  }
+}
+
+/* Long unbroken rule patterns/keywords wrap instead of forcing column width. */
+.categories-pattern-cell {
+  overflow-wrap: anywhere;
 }
 
 table {
