@@ -9,7 +9,6 @@ import {
   Tags,
   TrendingUp,
   User,
-  Wallet,
   WifiOff,
 } from 'lucide-react';
 import type {
@@ -72,27 +71,6 @@ const VALID_TABS = new Set<TabKey>([...NAV_ITEMS.map((n) => n.key), 'caseys-budg
 
 function isCaseysBudgetPath(): boolean {
   return typeof window !== 'undefined' && /^\/caseys-budget(\/|$)/i.test(window.location.pathname);
-}
-
-// Builds the Casey's Budget URL, forwarding any GitHub sync params from the
-// query string or hash so the link works as a plain <a href> (openable in a
-// new tab via right-click / Ctrl-Cmd-click / middle-click). No owner is ever
-// forwarded: Casey's Budget always uses Casey, never FinPulse's selected
-// owner (which defaults to the default user, e.g. Howard — forwarding it
-// made Casey's Budget fetch that user's transactions instead of Casey's).
-function caseysBudgetHref(): string {
-  if (typeof window === 'undefined') return '/caseys-budget/';
-  const existingHash = window.location.hash.replace(/^#\/?/, '');
-  const existingQuery = existingHash.includes('?') ? existingHash.split('?')[1] : '';
-  const existingParams = new URLSearchParams(existingQuery);
-  const searchParams = new URLSearchParams(window.location.search);
-  const forward = new URLSearchParams();
-  for (const key of ['token', 'gh_token', 'repo', 'branch']) {
-    const val = searchParams.get(key) || existingParams.get(key);
-    if (val) forward.set(key, val);
-  }
-  const qs = forward.toString();
-  return qs ? `/caseys-budget/?${qs}` : '/caseys-budget/';
 }
 
 function parseHash(): { tab: TabKey; owner: string } {
@@ -913,14 +891,6 @@ export const App: React.FC = () => {
             >
               <Settings2 size={13} /> <span>Setup</span>
             </button>
-            <a
-              className="btn btn-primary btn-sm"
-              href={caseysBudgetHref()}
-              title="Open Casey's Budget"
-              aria-label="Open Casey's Budget"
-            >
-              <Wallet size={13} /> <span className="hide-mobile">Casey&rsquo;s Budget</span>
-            </a>
           </div>
         </header>
 
