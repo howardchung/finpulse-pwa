@@ -139,14 +139,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       )}
 
-      {state.syncErrors.length > 0 && (
-        <div className="banner banner-error">
-          <div>
-            <strong>SimpleFIN Sync Warning:</strong> {state.syncErrors[0]}
-          </div>
-        </div>
-      )}
-
       {/* Top KPI Row */}
       <div className="kpi-grid">
         <div className="kpi-card">

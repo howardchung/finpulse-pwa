@@ -13,12 +13,10 @@ import {
 import type { AppState } from '../types';
 import {
   DEFAULT_GITHUB_BRANCH,
-  DEFAULT_GITHUB_PATH_PREFIX,
   DEFAULT_GITHUB_REPO,
   loadGitHubConfig,
   saveGitHubConfig,
   triggerGitHubRefreshWorkflow,
-  WORKFLOW_GITHUB_REPO,
 } from '../lib/githubClient';
 import { formatRelativeTime } from '../lib/format';
 
@@ -107,23 +105,25 @@ export const SimpleFinModal: React.FC<SimpleFinModalProps> = ({
             <h2 className="card-title" style={{ fontSize: 18 }}>
               GitHub Data &amp; SimpleFIN Sync
             </h2>
-            <p className="card-subtitle">
-              Serverless PWA backed by <code>{DEFAULT_GITHUB_REPO}</code> (
-              <code>{DEFAULT_GITHUB_PATH_PREFIX}/</code>) &amp; daily GitHub Actions.
-            </p>
+            <p className="card-subtitle">Serverless PWA backed by GitHub</p>
           </div>
           <button className="btn btn-ghost btn-sm" onClick={onClose} aria-label="Close">
             <X size={18} />
           </button>
         </div>
 
+        {state.syncErrors.length > 0 && (
+          <div className="banner banner-error" style={{ marginBottom: 16 }}>
+            <div>
+              <strong>SimpleFIN Sync Warning:</strong> {state.syncErrors[0]}
+            </div>
+          </div>
+        )}
+
         <div className="banner banner-info" style={{ marginBottom: 16 }}>
           <div style={{ flex: 1 }}>
             <strong>How it works:</strong> GitHub Actions refreshes SimpleFIN accounts and S&amp;P 500
-            YTD data daily at <strong>08:00 UTC</strong> into{' '}
-            <code>{DEFAULT_GITHUB_PATH_PREFIX}/</code> on the{' '}
-            <code>{branch || DEFAULT_GITHUB_BRANCH}</code> branch of{' '}
-            <code>{repo || DEFAULT_GITHUB_REPO}</code>. Enter a fine-grained{' '}
+            YTD data daily at <strong>08:00 UTC</strong> into GitHub. Enter a fine-grained{' '}
             <a
               href="https://github.com/settings/personal-access-tokens/new"
               target="_blank"
@@ -132,9 +132,8 @@ export const SimpleFinModal: React.FC<SimpleFinModalProps> = ({
             >
               GitHub PAT <ExternalLink size={12} style={{ verticalAlign: 'middle' }} />
             </a>{' '}
-            with <em>Contents: Read &amp; Write</em> on <code>{repo || DEFAULT_GITHUB_REPO}</code>{' '}
-            (and optionally <em>Actions: Read &amp; Write</em> on <code>{WORKFLOW_GITHUB_REPO}</code>{' '}
-            for on-demand runs) — stored only in this browser.
+            with <em>Contents: Read &amp; Write</em> on your data repository (and optionally{' '}
+            <em>Actions: Read &amp; Write</em> for on-demand runs) — stored only in this browser.
           </div>
         </div>
 
@@ -146,7 +145,7 @@ export const SimpleFinModal: React.FC<SimpleFinModalProps> = ({
                 id="gh-repo"
                 type="text"
                 className="input"
-                placeholder="howardchung/data"
+                placeholder="owner/data-repository"
                 value={repo}
                 onChange={(e) => setRepo(e.target.value)}
               />

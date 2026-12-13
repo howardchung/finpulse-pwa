@@ -886,10 +886,10 @@ export const App: React.FC = () => {
             <button
               className="btn btn-sm"
               onClick={() => setShowSyncModal(true)}
-              title="SimpleFIN & GitHub Token Setup"
-              aria-label="SimpleFIN & GitHub Token Setup"
+              title="SimpleFIN & GitHub Token Settings"
+              aria-label="SimpleFIN & GitHub Token Settings"
             >
-              <Settings2 size={13} /> <span>Setup</span>
+              <Settings2 size={13} /> <span>Settings</span>
             </button>
           </div>
         </header>
