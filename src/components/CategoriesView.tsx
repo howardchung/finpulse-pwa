@@ -144,7 +144,7 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
           </button>
         </form>
 
-        <div className="table-wrap" style={{ maxHeight: 460, overflowY: 'auto' }}>
+        <div className="table-wrap">
           <table>
             <thead>
               <tr>

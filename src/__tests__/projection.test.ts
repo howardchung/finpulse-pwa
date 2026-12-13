@@ -33,26 +33,42 @@ describe('future net worth projection', () => {
     expect(projection.points.map((p) => p.year)).toEqual([2026, 2027, 2028, 2029, 2030, 2031]);
     expect(projection.points[0].netWorth).toBe(100000);
     // At Jan 1 the whole year remains, so first-row flows are a full year.
-    expect(projection.points[0]).toMatchObject({ income: 50000, expenses: 20000, cashFlow: 30000 });
-    // Age 31 row is the Jan 1, 2027 balance: 100k * 1.10 + the current
-    // year's (50k - 20k) = 140k. Its own flows are 2027's, shown on this row.
+    // Its growth is a full year on the $100k balance ($10k) plus mid-year
+    // growth on the $30k cash flow ($30k * (sqrt(1.10) - 1) ~= $1,464).
+    expect(projection.points[0]).toMatchObject({
+      income: 50000,
+      expenses: 20000,
+      cashFlow: 30000,
+      growth: 11464.27,
+    });
+    // Age 31 row is the Jan 1, 2027 balance: $100k * 1.10 + $30k *
+    // sqrt(1.10) = 141,464.27. Its own flows/growth are 2027's, shown
+    // on this row and credited into the next Jan 1 balance.
     const age31 = projection.points.find((p) => p.age === 31);
-    expect(age31?.netWorth).toBe(140000);
+    expect(age31?.netWorth).toBe(141464.27);
     expect(age31?.income).toBe(50000);
-    // Age 32 (retired) row: Jan 1, 2028 at 140k * 1.10 + 30k = 184k,
-    // and 2028 itself has no income.
+    expect(age31?.growth).toBe(15610.69);
+    // Age 32 (retired) row: Jan 1, 2028 balance, and 2028 itself has
+    // no income (its negative cash flow grows mid-year too).
     const age32 = projection.points.find((p) => p.age === 32);
-    expect(age32?.netWorth).toBe(184000);
+    expect(age32?.netWorth).toBe(187074.96);
     expect(age32?.income).toBe(0);
+    expect(age32?.growth).toBe(17731.32);
     expect(age32?.retired).toBe(true);
 
+    // Each balance reconciles forward: next = this + growth + cash flow.
+    for (let i = 1; i < projection.points.length; i += 1) {
+      const prev = projection.points[i - 1];
+      expect(projection.points[i].netWorth).toBeCloseTo(prev.netWorth + prev.growth + prev.cashFlow, 1);
+    }
+
     expect(projection.atRetirement?.age).toBe(32);
-    expect(projection.atRetirement?.netWorth).toBe(184000);
+    expect(projection.atRetirement?.netWorth).toBe(187074.96);
     expect(projection.final.age).toBe(35);
     expect(projection.final.year).toBe(2031);
-    expect(projection.final.netWorth).toBe(178704);
+    expect(projection.final.netWorth).toBe(179565.62);
     // Zero inflation: nominal and today's dollars agree.
-    expect(projection.final.netWorthReal).toBe(178704);
+    expect(projection.final.netWorthReal).toBe(179565.62);
     expect(projection.depletionAge).toBeNull();
   });
 
@@ -232,6 +248,7 @@ describe('future net worth projection', () => {
       income: 50000,
       expenses: 20000,
       cashFlow: 30000,
+      growth: 0,
     });
     // Jan 1, 2029: today's balance plus the remaining cash flow (zero
     // growth), with 2029's full-year flows shown on the row.
@@ -244,11 +261,16 @@ describe('future net worth projection', () => {
       cashFlow: 60000,
     });
 
-    // With 10% growth, growth into Jan 1 is also scaled to the remaining
-    // half year: 130k * sqrt(1.10) + 30k ~= 166,345.
+    // With 10% growth, growth over the remaining half year is shown on
+    // the first row, including mid-period growth on the remaining
+    // flows: 130k * (sqrt(1.10) - 1) ~= $6,345 on the balance plus
+    // 30k * ((1.10)^0.25 - 1) ~= $723 on the flows.
     const grown = projectNetWorth({ ...inputs, expectedReturnPct: 10 }, 2028, midYear);
     expect(grown.points[0].netWorth).toBe(130000);
-    expect(grown.points[1].netWorth).toBeCloseTo(166345.15, 1);
+    expect(grown.points[0].growth).toBeCloseTo(7068.56, 1);
+    // Jan 1, 2029: 130k * sqrt(1.10) + 30k * (1.10)^0.25 ~= 167,069.
+    expect(grown.points[1].netWorth).toBeCloseTo(167068.56, 1);
+    expect(grown.points[1].growth).toBeCloseTo(19635.39, 1);
   });
 
   it('clamps invalid horizons and non-finite inputs instead of producing NaN', () => {

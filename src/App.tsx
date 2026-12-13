@@ -5,7 +5,6 @@ import {
   LayoutDashboard,
   PieChart,
   Receipt,
-  Rocket,
   Settings2,
   Tags,
   TrendingUp,
@@ -40,7 +39,6 @@ import { CashFlowView } from './components/CashFlowView';
 import { BreakdownView } from './components/BreakdownView';
 import { TaxEstimateView } from './components/TaxEstimateView';
 import { CategoriesView } from './components/CategoriesView';
-import { FutureNetWorthView } from './components/FutureNetWorthView';
 import { SimpleFinModal } from './components/SimpleFinModal';
 import { ExportModal } from './components/ExportModal';
 
@@ -58,7 +56,6 @@ type TabKey =
   | 'breakdown'
   | 'tax'
   | 'categories'
-  | 'future-net-worth'
   | 'caseys-budget';
 
 const NAV_ITEMS: Array<{ key: TabKey; label: string; shortLabel: string; icon: React.FC<{ size?: number }> }> = [
@@ -69,7 +66,6 @@ const NAV_ITEMS: Array<{ key: TabKey; label: string; shortLabel: string; icon: R
   { key: 'breakdown', label: 'Category & Merchant', shortLabel: 'Split', icon: PieChart },
   { key: 'tax', label: 'Federal Tax Est.', shortLabel: 'Taxes', icon: Landmark },
   { key: 'categories', label: 'Categories & Rules', shortLabel: 'Rules', icon: Tags },
-  { key: 'future-net-worth', label: 'Future Net Worth', shortLabel: 'Future', icon: Rocket },
 ];
 
 const VALID_TABS = new Set<TabKey>([...NAV_ITEMS.map((n) => n.key), 'caseys-budget']);
@@ -104,7 +100,10 @@ function parseHash(): { tab: TabKey; owner: string } {
   const [pathPart, queryPart] = hash.split('?');
   const rawTab = (pathPart || '').toLowerCase();
   const defaultTab: TabKey = isCaseysBudgetPath() ? 'caseys-budget' : 'dashboard';
-  const tab: TabKey = VALID_TABS.has(rawTab as TabKey) ? (rawTab as TabKey) : defaultTab;
+  // The former Future Net Worth page now lives on the Net Worth page;
+  // keep its old links landing there instead of on the dashboard.
+  const aliasedTab = rawTab === 'future-net-worth' ? 'networth' : rawTab;
+  const tab: TabKey = VALID_TABS.has(aliasedTab as TabKey) ? (aliasedTab as TabKey) : defaultTab;
   const params = new URLSearchParams(queryPart || '');
   const rawOwner = (params.get('owner') || '').trim();
   const owner = rawOwner || DEFAULT_OWNER;
@@ -964,6 +963,7 @@ export const App: React.FC = () => {
                   investmentYtdContributions: contributions,
                 }))
               }
+              onUpdateProjectionConfig={handleUpdateProjectionConfig}
             />
           )}
           {tab === 'cashflow' && <CashFlowView state={scopedState} />}
@@ -985,13 +985,6 @@ export const App: React.FC = () => {
               onAddRule={handleAddRule}
               onDeleteRule={handleDeleteRule}
               onRerunAutoCategorize={handleRerunAutoCategorize}
-            />
-          )}
-          {tab === 'future-net-worth' && (
-            <FutureNetWorthView
-              state={scopedState}
-              selectedOwner={selectedOwner}
-              onUpdateProjectionConfig={handleUpdateProjectionConfig}
             />
           )}
         </main>

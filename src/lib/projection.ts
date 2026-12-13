@@ -14,12 +14,20 @@
  *   dollars, subject to the retirement/Social Security status of the
  *   age reached this year. The step into Jan 1 of next year therefore
  *   applies fractional growth, `(1 + g)^remaining`, to today's
- *   balance, then adds that remaining cash flow.
- * - Each later step into a Jan 1 point applies one year of growth at
- *   `expectedReturnPct` to the prior balance, then adds the prior
- *   year's cash flow (end-of-year saving, so a year's saving earns no
- *   growth until the following year). A Jan 1 balance thus does not
- *   yet include its own year's flows; they land in the next Jan 1.
+ *   balance and `(1 + g)^(remaining/2)` to that remaining cash flow
+ *   (received evenly over the remainder of the year).
+ * - A point's `growth` is the dollar investment growth earned during
+ *   its year, at `expectedReturnPct`: growth on its starting balance
+ *   for the year (the remaining fraction for the first point) plus
+ *   mid-year growth on that year's cash flow (half a year's growth;
+ *   half the remaining fraction for the first point), so the growth
+ *   on income/Social Security savings is shown explicitly instead of
+ *   only appearing implicitly in later balances. Each Jan 1 point is
+ *   the prior balance grown for a full year, plus the prior year's
+ *   cash flow with its half year of growth — equivalently, the next
+ *   point's balance is this balance + this `growth` + this cash
+ *   flow. A Jan 1 balance thus does not yet include its own year's
+ *   flows or growth; they land in the next Jan 1.
  * - Before retirement age the household earns `annualIncome`; income
  *   stops at retirement age, while `annualSocialSecurity` starts at
  *   `socialSecurityStartAge` (which may be later, creating a gap years
@@ -78,6 +86,13 @@ export interface NetWorthProjectionPoint {
   socialSecurity: number;
   expenses: number;
   cashFlow: number;
+  /**
+   * Dollar investment growth earned during `year`: on this point's
+   * balance plus mid-year growth on this point's cash flow. Credited
+   * into the next point's balance (next balance = this balance +
+   * growth + cash flow).
+   */
+  growth: number;
   retired: boolean;
 }
 
@@ -131,7 +146,7 @@ export function projectNetWorth(
   const annualIncome = clampMoney(inputs.annualIncome);
   const annualExpenses = clampMoney(inputs.annualExpenses);
   const annualSocialSecurity = clampMoney(inputs.annualSocialSecurity);
-  const growth = clampPct(inputs.expectedReturnPct) / 100;
+  const growthRate = clampPct(inputs.expectedReturnPct) / 100;
   const inflation = clampPct(inputs.inflationPct) / 100;
 
   // First point is today, in the current year. Its flows are the
@@ -151,6 +166,12 @@ export function projectNetWorth(
     startingAge >= socialSecurityStartAge ? annualSocialSecurity * remainingFraction : 0;
   const remainingExpenses = annualExpenses * remainingFraction;
   const remainingCashFlow = remainingIncome + remainingSocialSecurity - remainingExpenses;
+  // Growth earned over the remainder of the current year (shown on
+  // the first point): on today's balance for the remaining period,
+  // plus mid-period growth on the remaining cash flow.
+  const remainingGrowth =
+    startBalance * (Math.pow(1 + growthRate, remainingFraction) - 1) +
+    remainingCashFlow * (Math.pow(1 + growthRate, remainingFraction / 2) - 1);
 
   const points: NetWorthProjectionPoint[] = [
     {
@@ -163,15 +184,17 @@ export function projectNetWorth(
       socialSecurity: round2(remainingSocialSecurity),
       expenses: round2(remainingExpenses),
       cashFlow: round2(remainingCashFlow),
+      growth: round2(remainingGrowth),
       retired: startingAge >= retirementAge,
     },
   ];
 
   let balance = startBalance;
-  // Cash flow that carries the balance into the next point: the
-  // remaining current-year flow for the step to Jan 1 next year, then
-  // each full year's flow for the step after it.
+  // Cash flow and growth that carry the balance into the next point:
+  // the remainder-of-year amounts for the step to Jan 1 next year,
+  // then each full year's amounts for the steps after it.
   let prevCashFlow = remainingCashFlow;
+  let prevGrowth = remainingGrowth;
   let depletionAge: number | null = null;
 
   for (let age = startingAge + 1; age <= planToAge; age += 1) {
@@ -184,17 +207,23 @@ export function projectNetWorth(
     const expenses = annualExpenses * inflationFactor;
     const cashFlow = income + socialSecurity - expenses;
 
-    // Jan 1 balance of this year: the prior balance grown over the
-    // elapsed period (only the remainder of the current year for the
-    // first step, a full year thereafter), plus the prior year's flow.
-    const growthPeriod = t === 1 ? remainingFraction : 1;
-    balance = balance * Math.pow(1 + growth, growthPeriod) + prevCashFlow;
+    // Jan 1 balance of this year: prior balance plus the growth and
+    // cash flow earned during the prior year (the remainder of the
+    // current year for the first step, a full year thereafter).
+    balance = balance + prevGrowth + prevCashFlow;
     if (depletionAge === null && balance < 0) depletionAge = age;
+
+    // Growth earned during this year, shown on this point and
+    // credited into the next Jan 1 balance: a full year on the
+    // starting balance plus mid-year growth on this year's cash flow
+    // (income/Social Security received evenly through the year).
+    const currentGrowth =
+      balance * growthRate + cashFlow * (Math.pow(1 + growthRate, 0.5) - 1);
 
     points.push({
       age,
       // Jan 1 of the year in which `age` is reached; this year's own
-      // flows (above) land in the next point's balance.
+      // flows and growth (above) land in the next point's balance.
       year: year0 + t,
       netWorth: round2(balance),
       // Deflated by the years from the reference date to this Jan 1.
@@ -203,8 +232,10 @@ export function projectNetWorth(
       socialSecurity: round2(socialSecurity),
       expenses: round2(expenses),
       cashFlow: round2(cashFlow),
+      growth: round2(currentGrowth),
       retired,
     });
+    prevGrowth = currentGrowth;
     prevCashFlow = cashFlow;
   }
 
