@@ -21,14 +21,18 @@ import { createDemoState } from '../lib/demoData';
 import { fetchServerState } from '../lib/storage';
 import { mergeSimpleFinPayload } from '../lib/simplefin';
 import {
+  clearCachedGitHubShas,
   DEFAULT_GITHUB_BRANCH,
   DEFAULT_GITHUB_PATH_PREFIX,
   DEFAULT_GITHUB_REPO,
   extractGitHubConfigFromUrl,
   loadGitHubConfig,
+  pullGitHubJson,
+  pushGitHubUserState,
   triggerGitHubRefreshWorkflow,
   WORKFLOW_GITHUB_REPO,
 } from '../lib/githubClient';
+import { createGitHubStore } from '../../scripts/githubStore';
 import { buildKingCountyWhereClause, lookupKingCountyProperty } from '../lib/property';
 import {
   applyOwnerCategoryBudgets,
@@ -1947,5 +1951,227 @@ describe('per-owner synced split (synced-<owner>.json, ownership in user.json)',
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  describe('>1 MB GitHub file fallback (Git Blobs API)', () => {
+    const testConfig = {
+      repo: 'howardchung/data',
+      branch: 'main',
+      pathPrefix: 'finpulse-pwa',
+      token: 'ghp_test',
+    };
+
+    it('pullGitHubJson & pushGitHubUserState fall back to /git/blobs/{sha} when contents returns encoding: "none"', async () => {
+      clearCachedGitHubShas();
+      const largePayload = { version: 1, revision: 12, owners: ['Casey'], note: 'over-1mb' };
+      const encoded = Buffer.from(JSON.stringify(largePayload), 'utf-8').toString('base64');
+      const calls: Array<{ method: string; url: string; accept?: string; body?: string }> = [];
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string, init?: RequestInit) => {
+          const headers = (init?.headers || {}) as Record<string, string>;
+          calls.push({
+            method: init?.method || 'GET',
+            url,
+            accept: headers.Accept,
+            body: typeof init?.body === 'string' ? init.body : undefined,
+          });
+          if (url.includes('/contents/finpulse-pwa/user.json') && (init?.method || 'GET') === 'GET') {
+            return new Response(
+              JSON.stringify({
+                type: 'file',
+                sha: 'sha-large-user',
+                size: 1_500_000,
+                content: '',
+                encoding: 'none',
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+          if (url === 'https://api.github.com/repos/howardchung/data/git/blobs/sha-large-user') {
+            return new Response(
+              JSON.stringify({
+                sha: 'sha-large-user',
+                size: 1_500_000,
+                content: `${encoded.slice(0, 20)}\n${encoded.slice(20)}`,
+                encoding: 'base64',
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+          if (url.includes('/contents/finpulse-pwa/user.json') && init?.method === 'PUT') {
+            return new Response(
+              JSON.stringify({ content: { sha: 'sha-large-user-v2' } }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+          return new Response('Unexpected URL', { status: 500 });
+        })
+      );
+
+      try {
+        const pulled = await pullGitHubJson<typeof largePayload>('user.json', testConfig);
+        expect(pulled).toEqual({ data: largePayload, sha: 'sha-large-user' });
+        expect(calls[0].accept).toBe('application/vnd.github.object+json');
+        expect(calls[1].url).toBe(
+          'https://api.github.com/repos/howardchung/data/git/blobs/sha-large-user'
+        );
+
+        // Subsequent push uses the cached SHA without re-pulling or omitting `sha`
+        const demo = createDemoState(new Date('2026-06-15T12:00:00Z'));
+        const saved = await pushGitHubUserState(extractUserState(demo), 12, testConfig);
+        expect(saved.ok).toBe(true);
+        expect(saved.revision).toBe(13);
+        const putCall = calls.find((c) => c.method === 'PUT')!;
+        expect(JSON.parse(putCall.body!).sha).toBe('sha-large-user');
+      } finally {
+        clearCachedGitHubShas();
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it('pullGitHubJson recovers from HTTP 403 too_large via parent directory listing + /git/blobs/{sha}', async () => {
+      clearCachedGitHubShas();
+      const payload = { version: 1, revision: 5, transactions: [{ id: 'tx1' }] };
+      const encoded = Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64');
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string) => {
+          if (url.includes('/contents/finpulse-pwa/synced-default.json')) {
+            return new Response(
+              JSON.stringify({
+                message: 'This API returns blobs up to 1 MB in size.',
+                errors: [{ resource: 'Blob', field: 'data', code: 'too_large' }],
+              }),
+              { status: 403, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+          if (url.includes('/contents/finpulse-pwa?ref=main')) {
+            return new Response(
+              JSON.stringify([
+                { name: 'user.json', sha: 'sha-user', type: 'file' },
+                { name: 'synced-default.json', sha: 'sha-synced-big', type: 'file' },
+              ]),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+          if (url === 'https://api.github.com/repos/howardchung/data/git/blobs/sha-synced-big') {
+            return new Response(
+              JSON.stringify({ sha: 'sha-synced-big', content: encoded, encoding: 'base64' }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+          return new Response('Not Found', { status: 404 });
+        })
+      );
+
+      try {
+        const pulled = await pullGitHubJson<typeof payload>('synced-default.json', testConfig);
+        expect(pulled).toEqual({ data: payload, sha: 'sha-synced-big' });
+      } finally {
+        clearCachedGitHubShas();
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it('pullGitHubJson throws instead of returning null when blob fetch fails (>100 MB)', async () => {
+      clearCachedGitHubShas();
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string) => {
+          if (url.includes('/contents/finpulse-pwa/synced-default.json')) {
+            return new Response(
+              JSON.stringify({ sha: 'sha-huge', content: '', encoding: 'none', size: 120_000_000 }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+          return new Response('Blob too large', { status: 422 });
+        })
+      );
+
+      try {
+        await expect(pullGitHubJson('synced-default.json', testConfig)).rejects.toThrow(
+          /GitHub blob read failed \(HTTP 422\)/
+        );
+      } finally {
+        clearCachedGitHubShas();
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it('createGitHubStore (scripts) pulls and pushes >1 MB files via /git/blobs/{sha} for both encoding: "none" and 403 too_large', async () => {
+      const statePayload = { version: 1, revision: 7, accounts: [], transactions: [{ id: 't1' }] };
+      const encoded = Buffer.from(JSON.stringify(statePayload), 'utf-8').toString('base64');
+      let putBody: Record<string, unknown> | null = null;
+
+      // 1) encoding: "none" response + cold push()
+      const storeNone = createGitHubStore({
+        repo: 'howardchung/data',
+        token: 'ghp_script',
+        filePath: 'finpulse-pwa/synced-default.json',
+        fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+          const url = String(input);
+          const method = init?.method || 'GET';
+          if (url.includes('/contents/finpulse-pwa/synced-default.json') && method === 'GET') {
+            return new Response(
+              JSON.stringify({ sha: 'sha-script-big', content: '', encoding: 'none', size: 2_000_000 }),
+              { status: 200 }
+            );
+          }
+          if (url === 'https://api.github.com/repos/howardchung/data/git/blobs/sha-script-big') {
+            return new Response(
+              JSON.stringify({ sha: 'sha-script-big', content: encoded, encoding: 'base64' }),
+              { status: 200 }
+            );
+          }
+          if (url.includes('/contents/finpulse-pwa/synced-default.json') && method === 'PUT') {
+            putBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+            return new Response(JSON.stringify({ content: { sha: 'sha-script-big-2' } }), {
+              status: 200,
+            });
+          }
+          return new Response('Unexpected', { status: 500 });
+        }) as typeof fetch,
+      });
+
+      const pulledNone = await storeNone.pull();
+      expect(pulledNone).toEqual({ state: statePayload, sha: 'sha-script-big' });
+      await storeNone.push({ ...statePayload, revision: 8 }, 'Daily sync');
+      expect(putBody?.sha).toBe('sha-script-big');
+
+      // 2) 403 too_large response
+      const store403 = createGitHubStore({
+        repo: 'howardchung/data',
+        token: 'ghp_script',
+        filePath: 'finpulse-pwa/synced-default.json',
+        fetchImpl: (async (input: string | URL | Request) => {
+          const url = String(input);
+          if (url.includes('/contents/finpulse-pwa/synced-default.json')) {
+            return new Response(
+              JSON.stringify({ message: 'This API returns blobs up to 1 MB in size.', code: 'too_large' }),
+              { status: 403 }
+            );
+          }
+          if (url.includes('/contents/finpulse-pwa?ref=main')) {
+            return new Response(
+              JSON.stringify([{ name: 'synced-default.json', sha: 'sha-403-big', type: 'file' }]),
+              { status: 200 }
+            );
+          }
+          if (url === 'https://api.github.com/repos/howardchung/data/git/blobs/sha-403-big') {
+            return new Response(
+              JSON.stringify({ sha: 'sha-403-big', content: encoded, encoding: 'base64' }),
+              { status: 200 }
+            );
+          }
+          return new Response('Unexpected', { status: 500 });
+        }) as typeof fetch,
+      });
+
+      const pulled403 = await store403.pull();
+      expect(pulled403).toEqual({ state: statePayload, sha: 'sha-403-big' });
+    });
   });
 });

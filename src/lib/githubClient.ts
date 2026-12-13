@@ -240,7 +240,7 @@ export function hydrateGitHubConfigFromLocation(): boolean {
 }
 
 function decodeBase64Utf8(b64: string): string {
-  const binary = atob(b64.replace(/\n/g, ''));
+  const binary = atob(b64.replace(/\s+/g, ''));
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) {
     bytes[i] = binary.charCodeAt(i);
@@ -258,12 +258,71 @@ function encodeBase64Utf8(str: string): string {
   return btoa(binary);
 }
 
-function githubHeaders(token: string): Record<string, string> {
+function githubHeaders(
+  token: string,
+  accept = 'application/vnd.github+json'
+): Record<string, string> {
   return {
     Authorization: `Bearer ${token}`,
-    Accept: 'application/vnd.github+json',
+    Accept: accept,
     'X-GitHub-Api-Version': '2022-11-28',
   };
+}
+
+function isGitHubTooLargeError(status: number, bodyText: string): boolean {
+  return (
+    status === 403 &&
+    (bodyText.includes('too_large') || bodyText.includes('blobs up to 1 MB'))
+  );
+}
+
+async function fetchFileShaFromParentDir(
+  repo: string,
+  branch: string,
+  resolvedPath: string,
+  token: string
+): Promise<string | null> {
+  const lastSlash = resolvedPath.lastIndexOf('/');
+  const parentDir = lastSlash >= 0 ? resolvedPath.slice(0, lastSlash) : '';
+  const fileName = lastSlash >= 0 ? resolvedPath.slice(lastSlash + 1) : resolvedPath;
+  const encodedDir = parentDir ? `/${encodeRepoPath(parentDir)}` : '';
+  const dirUrl = `https://api.github.com/repos/${repo}/contents${encodedDir}?ref=${encodeURIComponent(branch)}`;
+  const dirRes = await fetch(dirUrl, {
+    method: 'GET',
+    headers: githubHeaders(token),
+    cache: 'no-store',
+  });
+  if (!dirRes.ok) return null;
+  const dirPayload = (await dirRes.json()) as
+    | Array<{ name?: string; sha?: string; type?: string }>
+    | { entries?: Array<{ name?: string; sha?: string; type?: string }> };
+  const entries = Array.isArray(dirPayload) ? dirPayload : dirPayload.entries || [];
+  const match = entries.find((e) => e.name === fileName && e.sha);
+  return match?.sha || null;
+}
+
+async function fetchGitHubBlobBase64(
+  repo: string,
+  sha: string,
+  token: string
+): Promise<string> {
+  const blobUrl = `https://api.github.com/repos/${repo}/git/blobs/${encodeURIComponent(sha)}`;
+  const blobRes = await fetch(blobUrl, {
+    method: 'GET',
+    headers: githubHeaders(token),
+    cache: 'no-store',
+  });
+  if (!blobRes.ok) {
+    const text = await blobRes.text().catch(() => '');
+    throw new Error(`GitHub blob read failed (HTTP ${blobRes.status}): ${text.slice(0, 160)}`);
+  }
+  const blob = (await blobRes.json()) as { content?: string; encoding?: string };
+  if (typeof blob.content !== 'string' || (blob.encoding && blob.encoding !== 'base64')) {
+    throw new Error(
+      `GitHub blob read failed: unsupported blob encoding (${blob.encoding || 'missing'})`
+    );
+  }
+  return blob.content;
 }
 
 /** Per-owner synced files are `synced-default.json` for the default user (stable across renames) and `synced-<owner>.json` otherwise (see `syncedFileForOwner` in stateSplit). */
@@ -289,9 +348,11 @@ export async function pullGitHubJson<T>(
   );
   const shaKey = `${config.repo}@${config.branch}:${resolvedPath}`;
   const url = `https://api.github.com/repos/${config.repo}/contents/${encodeRepoPath(resolvedPath)}?ref=${encodeURIComponent(config.branch)}`;
+  // Use the `object` media type so 1–100 MB files return 200 with `{ sha, content: "", encoding: "none" }`
+  // instead of a 403 `too_large` error, allowing a clean fallback to `/git/blobs/{sha}` (no CORS redirect).
   const res = await fetch(url, {
     method: 'GET',
-    headers: githubHeaders(config.token),
+    headers: githubHeaders(config.token, 'application/vnd.github.object+json'),
     cache: 'no-store',
   });
 
@@ -299,19 +360,59 @@ export async function pullGitHubJson<T>(
     cachedFileShas.delete(shaKey);
     return null;
   }
+
+  let sha: string;
+  let base64Content: string;
+
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    throw new Error(`GitHub read failed (HTTP ${res.status}): ${text.slice(0, 160)}`);
+    if (isGitHubTooLargeError(res.status, text)) {
+      const dirSha = await fetchFileShaFromParentDir(
+        config.repo,
+        config.branch,
+        resolvedPath,
+        config.token
+      );
+      if (!dirSha) {
+        throw new Error(`GitHub read failed (HTTP ${res.status}): ${text.slice(0, 160)}`);
+      }
+      sha = dirSha;
+      cachedFileShas.set(shaKey, sha);
+      base64Content = await fetchGitHubBlobBase64(config.repo, sha, config.token);
+    } else {
+      throw new Error(`GitHub read failed (HTTP ${res.status}): ${text.slice(0, 160)}`);
+    }
+  } else {
+    const payload = (await res.json()) as {
+      content?: string;
+      sha?: string;
+      encoding?: string;
+      size?: number;
+      type?: string;
+    };
+    if (!payload.sha || (payload.type && payload.type !== 'file')) {
+      throw new Error(`GitHub read failed: unexpected response for ${resolvedPath}`);
+    }
+    sha = payload.sha;
+    cachedFileShas.set(shaKey, sha);
+
+    if (payload.content && (!payload.encoding || payload.encoding === 'base64')) {
+      base64Content = payload.content;
+    } else if (payload.encoding === 'none' || !payload.content) {
+      if (payload.size === 0 && payload.encoding === 'base64') {
+        base64Content = '';
+      } else {
+        base64Content = await fetchGitHubBlobBase64(config.repo, sha, config.token);
+      }
+    } else {
+      throw new Error(
+        `GitHub read failed: unsupported encoding (${payload.encoding}) for ${resolvedPath}`
+      );
+    }
   }
 
-  const payload = (await res.json()) as { content?: string; sha?: string };
-  if (!payload.content || !payload.sha) {
-    return null;
-  }
-
-  const data = JSON.parse(decodeBase64Utf8(payload.content)) as T;
-  cachedFileShas.set(shaKey, payload.sha);
-  return { data, sha: payload.sha };
+  const data = JSON.parse(decodeBase64Utf8(base64Content)) as T;
+  return { data, sha };
 }
 
 async function pushGitHubJsonFile<T extends { revision?: number }>(
@@ -355,8 +456,12 @@ async function pushGitHubJsonFile<T extends { revision?: number }>(
   if (!cachedFileShas.has(shaKey)) {
     try {
       await pullGitHubJson<T>(filePath, config);
-    } catch {
-      // File may not exist yet
+    } catch (err) {
+      // Missing files return null rather than throwing; only ignore SyntaxError so
+      // a corrupt JSON file on GitHub can still be overwritten with its cached SHA.
+      if (!(err instanceof SyntaxError)) {
+        throw err;
+      }
     }
   }
 
