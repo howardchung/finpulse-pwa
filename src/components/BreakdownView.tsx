@@ -207,10 +207,7 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
           </div>
 
           {/* Ranked Table */}
-          <div
-            className="table-wrap"
-            style={{ maxHeight: groupBy === 'merchant' ? 560 : 340, overflowY: 'auto' }}
-          >
+          <div className="table-wrap">
             <table>
               <thead>
                 <tr>
