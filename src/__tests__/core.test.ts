@@ -498,6 +498,12 @@ describe('Federal Tax Estimator', () => {
     expect(est.balanceDue).toBeCloseTo(3170, 2);
   });
 
+  it('categorizes IRS payments as transfers (no Taxes category)', () => {
+    expect(DEFAULT_CATEGORIES.find((c) => c.id === 'taxes_paid')).toBeUndefined();
+    expect(matchCategory(makeTx('irs0', -100, 'uncategorized', 'IRS Tax Payment'), [])).toBe('transfer');
+    expect(matchCategory(makeTx('irs1', -100, 'uncategorized', 'IRS USATAXPYMT'), [])).toBe('transfer');
+  });
+
   it('includes Self-Employment tax and 50% SE deduction for 1099 income', () => {
     const emptyYtd = extractYtdTaxMetrics([], DEFAULT_CATEGORIES, 2026);
     const est = calculateFederalTax(

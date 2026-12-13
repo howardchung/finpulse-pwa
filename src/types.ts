@@ -105,7 +105,6 @@ export type TaxTag =
   | 'state_local_tax'
   | 'retirement'
   | 'hsa'
-  | 'tax_paid'
   | 'business_expense';
 
 export interface Category {

@@ -87,7 +87,6 @@ export interface YtdTaxMetrics {
   qualifiedDividends: number; // Detected dividend distributions
   otherIncome: number;
   charityDonations: number;
-  taxesPaid: number;
   monthsObserved: number;
   annualizationFactor: number;
 }
@@ -186,26 +185,12 @@ export function extractYtdTaxMetrics(
   let qualifiedDividends = 0;
   let otherIncome = 0;
   let charityDonations = 0;
-  let taxesPaid = 0;
 
   const months = new Set<string>();
 
   for (const tx of yearTxs) {
     months.add(tx.date.slice(0, 7));
     const cat = catMap.get(tx.categoryId);
-    // Tax payments are categorized as Transfers & Payments (there is no
-    // Taxes category), but IRS estimated payments still count as tracked
-    // estimated payments toward withholding. Legacy/custom categories
-    // carrying the tax_paid tag are honored too.
-    if (tx.amount < 0) {
-      const taxText = `${tx.description} ${tx.payee} ${tx.merchant}`.toLowerCase();
-      if (
-        cat?.taxTag === 'tax_paid' ||
-        /irs\s+(?:usataxpymt|tax payment)|usataxpymt/.test(taxText)
-      ) {
-        taxesPaid += Math.abs(tx.amount);
-      }
-    }
     if (!cat || cat.kind === 'transfer') continue;
 
     if (cat.taxTag === 'w2' && tx.amount > 0) {
@@ -239,7 +224,6 @@ export function extractYtdTaxMetrics(
     qualifiedDividends,
     otherIncome,
     charityDonations,
-    taxesPaid,
     monthsObserved,
     annualizationFactor,
   };
@@ -448,8 +432,7 @@ export function calculateFederalTax(
   const credits = Math.max(0, config.taxCredits);
   const totalEstimatedTax = Math.max(0, totalTaxBeforeCredits - credits);
 
-  const trackedTaxesPaid = config.useTrackedIncome ? Math.round(ytd.taxesPaid) : 0;
-  const withholdingAndPaid = Math.max(0, config.withholdingAndPaid) + trackedTaxesPaid;
+  const withholdingAndPaid = Math.max(0, config.withholdingAndPaid);
   const balanceDue = totalEstimatedTax - withholdingAndPaid;
   const quarterlyEstimate = Math.max(0, balanceDue / 4);
   const effectiveRate = grossIncome > 0 ? totalEstimatedTax / grossIncome : 0;

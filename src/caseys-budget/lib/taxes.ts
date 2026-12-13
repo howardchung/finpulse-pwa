@@ -108,7 +108,6 @@ const EMPTY_YTD: YtdTaxMetrics = {
   qualifiedDividends: 0,
   otherIncome: 0,
   charityDonations: 0,
-  taxesPaid: 0,
   monthsObserved: 0,
   annualizationFactor: 1,
 };

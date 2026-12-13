@@ -101,7 +101,7 @@ export const TaxEstimateView: React.FC<TaxEstimateViewProps> = ({
             <div>
               <h3 className="card-title">Tax Profile & Inputs</h3>
               <p className="card-subtitle">
-                Automatically incorporates categorized W-2, 1099, Investment, Charity & Tax Paid transactions
+                Automatically incorporates categorized W-2, 1099, Investment & Charity transactions
               </p>
             </div>
           </div>
@@ -520,7 +520,7 @@ export const TaxEstimateView: React.FC<TaxEstimateViewProps> = ({
                   <td className="text-right num"><strong>{formatCurrency(est.totalEstimatedTax)}</strong></td>
                 </tr>
                 <tr>
-                  <td className="text-muted">Withholding + Tracked Estimated Payments</td>
+                  <td className="text-muted">Withholding & Estimated Payments</td>
                   <td className="text-right num text-emerald">−{formatCurrency(est.withholdingAndPaid)}</td>
                 </tr>
                 <tr>
