@@ -72,7 +72,7 @@ export function deriveTaxDefaultsFromBudget(
 
     if (type === 'income') {
       grossIncome += Math.abs(annual);
-    } else if (type === 'business') {
+    } else if (type === 'business' || type.startsWith('business ') || type.startsWith('business-')) {
       businessDeductions += Math.max(0, annual);
     } else if (name.includes('health insurance')) {
       healthInsuranceDeduction += Math.max(0, annual);

@@ -187,13 +187,13 @@ describe('Merchant normalization & categorization', () => {
 
   it('prioritizes user rules over default rules', () => {
     const customRules = [
-      { id: 'u1', pattern: 'amazon', categoryId: 'business_exp', matchField: 'any' as const },
+      { id: 'u1', pattern: 'amazon', categoryId: 'business_nonfixed', matchField: 'any' as const },
     ];
     const cat = matchCategory(
       { description: 'AMZN MKTP US', payee: '', merchant: 'Amazon', amount: -89.5 },
       customRules
     );
-    expect(cat).toBe('business_exp');
+    expect(cat).toBe('business_nonfixed');
   });
 
   it('prioritizes user rules over the Stripe special case', () => {
@@ -500,6 +500,67 @@ describe('Federal Tax Estimator', () => {
     expect(est.ordinaryIncomeTax).toBeCloseTo(13170, 2);
     expect(est.marginalRate).toBe(0.22);
     expect(est.balanceDue).toBeCloseTo(3170, 2);
+  });
+
+  it('counts both Business (Fixed) and Business (Non-Fixed) toward business deductions', () => {
+    const txs = [
+      {
+        id: 'biz-inc',
+        accountId: 'acc1',
+        accountName: 'Bus Checking',
+        date: '2026-03-01',
+        timestamp: 1772323200,
+        amount: 20000,
+        description: 'Client Payment',
+        payee: 'Client',
+        merchant: 'Client',
+        pending: false,
+        categoryId: 'freelance',
+      },
+      {
+        id: 'biz-fix',
+        accountId: 'acc1',
+        accountName: 'Bus Checking',
+        date: '2026-03-02',
+        timestamp: 1772409600,
+        amount: -2500,
+        description: 'Acme Office Suites',
+        payee: 'Acme Office Suites',
+        merchant: 'Acme Office Suites',
+        pending: false,
+        categoryId: 'business_fixed',
+      },
+      {
+        id: 'biz-nonfix',
+        accountId: 'acc1',
+        accountName: 'Bus Checking',
+        date: '2026-03-05',
+        timestamp: 1772668800,
+        amount: -350,
+        description: 'Costco Office Supplies',
+        payee: 'Costco',
+        merchant: 'Costco',
+        pending: false,
+        categoryId: 'business_nonfixed',
+      },
+    ];
+
+    const ytd = extractYtdTaxMetrics(txs, DEFAULT_CATEGORIES, 2026);
+    expect(ytd.freelanceIncome).toBe(20000);
+    expect(ytd.businessExpenses).toBe(2850);
+
+    const est = calculateFederalTax(
+      {
+        ...DEFAULT_TAX_CONFIG,
+        taxYear: 2026,
+        filingStatus: 'single',
+        useTrackedIncome: true,
+        annualizeYtd: false,
+      },
+      ytd
+    );
+    expect(est.businessExpenses).toBe(2850);
+    expect(est.selfEmploymentNet).toBe(17150);
   });
 
   it('categorizes IRS payments as transfers (no Taxes category)', () => {
@@ -853,7 +914,7 @@ describe('GitHub Actions refresh & conflict merge', () => {
       ...initial,
       revision: 1,
       rules: [
-        { id: 'r_client', pattern: 'acme', categoryId: 'business_exp', matchField: 'any' },
+        { id: 'r_client', pattern: 'acme', categoryId: 'business_fixed', matchField: 'any' },
       ],
       taxConfigs: {
         Casey: { ...DEFAULT_TAX_CONFIG, filingStatus: 'single' },
@@ -925,7 +986,7 @@ describe('Split (per-owner synced files + user.json)', () => {
         },
       ],
       rules: [
-        { id: 'r1', pattern: tx1.merchant, categoryId: 'business_exp', matchField: 'merchant' as const },
+        { id: 'r1', pattern: tx1.merchant, categoryId: 'business_fixed', matchField: 'merchant' as const },
       ],
       transactions: demo.transactions.map((t) =>
         t.id === tx0.id ? { ...t, categoryId: 'charity', manualCategory: true } : t
@@ -956,7 +1017,7 @@ describe('Split (per-owner synced files + user.json)', () => {
     const replayedTx1 = composed.transactions.find((t) => t.id === tx1.id);
     expect(replayedTx0?.categoryId).toBe('charity');
     expect(replayedTx0?.manualCategory).toBe(true);
-    expect(replayedTx1?.categoryId).toBe('business_exp');
+    expect(replayedTx1?.categoryId).toBe('business_fixed');
     expect(replayedTx1?.manualCategory).toBeUndefined();
 
     const firstAcc = composed.accounts.find((a) => a.id === demo.accounts[0].id);

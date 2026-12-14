@@ -18,7 +18,8 @@ export const DEFAULT_CATEGORIES: Category[] = [
   { id: 'shopping', name: 'Shopping', kind: 'expense', color: '#e11d48', monthlyBudget: 450 },
   { id: 'entertainment', name: 'Entertainment', kind: 'expense', color: '#d946ef', monthlyBudget: 200 },
   { id: 'travel', name: 'Travel', kind: 'expense', color: '#0ea5e9', monthlyBudget: 350 },
-  { id: 'business_exp', name: 'Business', kind: 'expense', color: '#0f766e', taxTag: 'business_expense' },
+  { id: 'business_fixed', name: 'Business (Fixed)', kind: 'expense', color: '#0f766e', taxTag: 'business_expense' },
+  { id: 'business_nonfixed', name: 'Business (Non-Fixed)', kind: 'expense', color: '#0891b2', taxTag: 'business_expense' },
   { id: 'charity', name: 'Charity & Giving', kind: 'expense', color: '#84cc16', taxTag: 'charity' },
   { id: 'uncategorized', name: 'Uncategorized', kind: 'expense', color: '#94a3b8' },
 
