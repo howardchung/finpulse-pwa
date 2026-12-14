@@ -351,8 +351,12 @@ export const TaxEstimateView: React.FC<TaxEstimateViewProps> = ({
                   <td className="text-right num">{formatCurrency(est.w2Income)}</td>
                 </tr>
                 <tr>
-                  <td>Net 1099 / Self-Employment Income</td>
-                  <td className="text-right num">{formatCurrency(est.selfEmploymentNet)}</td>
+                  <td>1099 / Self-Employment Income</td>
+                  <td className="text-right num">{formatCurrency(est.selfEmploymentGross)}</td>
+                </tr>
+                <tr>
+                  <td className="text-muted">1099 / Business Expenses</td>
+                  <td className="text-right num text-emerald">−{formatCurrency(est.businessExpenses)}</td>
                 </tr>
                 <tr>
                   <td>Ordinary Interest & Non-Qual. Dividends</td>
