@@ -18,6 +18,11 @@ import {
   syncedFileForOwner,
   type OwnerSyncedPart,
 } from './stateSplit';
+import {
+  applyTransactionSplits,
+  expandTransactionSplits,
+  extractTransactionSplits,
+} from './splits';
 
 const STORAGE_KEY = 'finpulse_pwa_state_v1';
 
@@ -42,6 +47,12 @@ export function loadAppState(): AppState {
     if (!parsed.categoryOverrides) {
       parsed.categoryOverrides = extractCategoryOverrides(parsed);
     }
+    parsed.transactionSplits = extractTransactionSplits(parsed);
+    parsed.transactions = applyTransactionSplits(parsed.transactions, parsed.transactionSplits);
+    parsed.pendingTransactions = applyTransactionSplits(
+      parsed.pendingTransactions,
+      parsed.transactionSplits
+    );
     return parsed;
   } catch {
     return createDemoState();
@@ -178,13 +189,14 @@ export function exportStateAsJson(state: AppState): void {
 
 export function exportTransactionsAsCsv(state: AppState): void {
   const catMap = new Map(state.categories.map((c) => [c.id, c.name]));
-  const headers = ['Date', 'Account', 'Merchant', 'Description', 'Category', 'Amount', 'Pending'];
+  const headers = ['Date', 'Account', 'Merchant', 'Description', 'Category', 'Amount', 'Pending', 'Split'];
   // Export posted and pending transactions together (the Pending column
-  // distinguishes them), newest first.
-  const allTxs = [
+  // distinguishes them), newest first. Split transactions are expanded so
+  // each split part appears with its own category and amount.
+  const allTxs = expandTransactionSplits([
     ...(state.transactions || []),
     ...(state.pendingTransactions || []),
-  ].sort((a, b) => b.timestamp - a.timestamp);
+  ]).sort((a, b) => b.timestamp - a.timestamp);
   const rows = allTxs.map((t) => [
     t.date,
     t.accountName,
@@ -193,6 +205,7 @@ export function exportTransactionsAsCsv(state: AppState): void {
     catMap.get(t.categoryId) || t.categoryId,
     t.amount.toFixed(2),
     t.pending ? 'Yes' : 'No',
+    t.parentTransactionId ? 'Yes' : 'No',
   ]);
   downloadFile(
     toCsv(headers, rows),
@@ -297,5 +310,11 @@ export function parseImportedState(rawJson: string, currentAccessUrl: string): A
   merged.transactions = split.transactions;
   merged.pendingTransactions = split.pendingTransactions;
   merged.categoryOverrides = extractCategoryOverrides(merged);
+  merged.transactionSplits = extractTransactionSplits(merged);
+  merged.transactions = applyTransactionSplits(merged.transactions, merged.transactionSplits);
+  merged.pendingTransactions = applyTransactionSplits(
+    merged.pendingTransactions,
+    merged.transactionSplits
+  );
   return merged;
 }

@@ -7,12 +7,15 @@ import {
   Download,
   Search,
   Sparkles,
+  Split,
   X,
 } from 'lucide-react';
-import type { AppState, Transaction } from '../types';
+import type { AppState, Transaction, TransactionSplit } from '../types';
 import { filterTransactionsByTimeframe, type TimeframeKey } from '../lib/analytics';
 import { formatCurrency, formatSignedCurrency } from '../lib/format';
 import { exportTransactionsAsCsv } from '../lib/storage';
+import { expandTransactionSplits, isTransactionSplit } from '../lib/splits';
+import { SplitTransactionModal } from './SplitTransactionModal';
 
 interface TransactionsViewProps {
   state: AppState;
@@ -23,6 +26,7 @@ interface TransactionsViewProps {
     saveMerchantRules?: boolean
   ) => void;
   onApplyRuleToMerchant: (merchant: string, categoryId: string) => void;
+  onSplitTransaction: (txId: string, splits: TransactionSplit[] | null) => void;
 }
 
 type SortKey = 'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc' | 'amount_abs_desc';
@@ -32,6 +36,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
   onCategorizeTransaction,
   onBulkCategorizeTransactions,
   onApplyRuleToMerchant,
+  onSplitTransaction,
 }) => {
   const [search, setSearch] = useState('');
   const [accountFilter, setAccountFilter] = useState('all');
@@ -64,11 +69,21 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
     categoryName: string;
     matchingCount: number;
   } | null>(null);
+  const [splittingTxId, setSplittingTxId] = useState<string | null>(null);
 
   const catMap = useMemo(
     () => new Map(state.categories.map((c) => [c.id, c])),
     [state.categories]
   );
+
+  const splittingTx = useMemo(() => {
+    if (!splittingTxId) return null;
+    return (
+      state.transactions.find((t) => t.id === splittingTxId) ||
+      pendingTransactions.find((t) => t.id === splittingTxId) ||
+      null
+    );
+  }, [splittingTxId, state.transactions, pendingTransactions]);
 
   const filtered = useMemo(() => {
     const sourceTxs = listScope === 'pending' ? pendingTransactions : state.transactions;
@@ -77,12 +92,28 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
 
     const list = byTime.filter((tx) => {
       if (accountFilter !== 'all' && tx.accountId !== accountFilter) return false;
-      if (categoryFilter !== 'all' && tx.categoryId !== categoryFilter) return false;
+      const split = isTransactionSplit(tx);
+      if (categoryFilter !== 'all') {
+        const matchesCat = split
+          ? tx.splits!.some((s) => s.categoryId === categoryFilter)
+          : tx.categoryId === categoryFilter;
+        if (!matchesCat) return false;
+      }
       if (flowFilter === 'expense' && tx.amount >= 0) return false;
       if (flowFilter === 'income' && tx.amount <= 0) return false;
-      if (flowFilter === 'uncategorized' && tx.categoryId !== 'uncategorized') return false;
+      if (flowFilter === 'uncategorized') {
+        const isUncat = split
+          ? tx.splits!.some((s) => s.categoryId === 'uncategorized')
+          : tx.categoryId === 'uncategorized';
+        if (!isUncat) return false;
+      }
       if (q) {
-        const hay = `${tx.merchant} ${tx.description} ${tx.payee} ${tx.accountName} ${tx.amount}`.toLowerCase();
+        const splitText = split
+          ? tx.splits!
+              .map((s) => `${catMap.get(s.categoryId)?.name || s.categoryId} ${s.memo || ''}`)
+              .join(' ')
+          : '';
+        const hay = `${tx.merchant} ${tx.description} ${tx.payee} ${tx.accountName} ${tx.amount} ${splitText}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -113,19 +144,21 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
     categoryFilter,
     flowFilter,
     sortBy,
+    catMap,
   ]);
 
   const totals = useMemo(() => {
     let inflow = 0;
     let outflow = 0;
-    for (const tx of filtered) {
+    for (const tx of expandTransactionSplits(filtered)) {
+      if (categoryFilter !== 'all' && tx.categoryId !== categoryFilter) continue;
       const cat = catMap.get(tx.categoryId);
       if (cat?.kind === 'transfer') continue;
       if (tx.amount >= 0) inflow += tx.amount;
       else outflow += Math.abs(tx.amount);
     }
     return { inflow, outflow, net: inflow - outflow };
-  }, [filtered, catMap]);
+  }, [filtered, catMap, categoryFilter]);
 
   const visibleTxs = filtered.slice(0, pageSize);
 
@@ -563,6 +596,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                 visibleTxs.map((tx, idx) => {
                   const cat = catMap.get(tx.categoryId);
                   const isSelected = selectedIds.has(tx.id);
+                  const split = isTransactionSplit(tx);
                   return (
                     <tr
                       key={tx.id}
@@ -588,24 +622,71 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                         <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{tx.description}</div>
                       </td>
                       <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <span
-                            className="cat-dot"
-                            style={{ background: cat?.color || '#94a3b8' }}
-                          />
-                          <select
-                            className="cat-select"
-                            value={tx.categoryId}
-                            onChange={(e) => handleCategoryChange(tx, e.target.value)}
-                            aria-label={`Category for ${tx.merchant}`}
-                          >
-                            {state.categories.map((c) => (
-                              <option key={c.id} value={c.id}>
-                                {c.name}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+                        {split ? (
+                          <div className="split-cell">
+                            <div className="split-list">
+                              {tx.splits!.map((s) => {
+                                const sCat = catMap.get(s.categoryId);
+                                return (
+                                  <div key={s.id} className="split-item">
+                                    <span
+                                      className="cat-dot"
+                                      style={{ background: sCat?.color || '#94a3b8' }}
+                                    />
+                                    <span className="split-item-name">
+                                      {sCat?.name || s.categoryId}
+                                      {s.memo ? (
+                                        <span className="text-muted"> · {s.memo}</span>
+                                      ) : null}
+                                    </span>
+                                    <span className="num split-item-amount">
+                                      {formatCurrency(Math.abs(s.amount))}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm split-edit-btn"
+                              onClick={() => setSplittingTxId(tx.id)}
+                              title="Edit transaction split"
+                              aria-label={`Edit split for ${tx.merchant}`}
+                            >
+                              <Split size={12} /> Edit Split
+                            </button>
+                          </div>
+                        ) : (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <span
+                              className="cat-dot"
+                              style={{ background: cat?.color || '#94a3b8' }}
+                            />
+                            <select
+                              className="cat-select"
+                              value={tx.categoryId}
+                              onChange={(e) => handleCategoryChange(tx, e.target.value)}
+                              aria-label={`Category for ${tx.merchant}`}
+                            >
+                              {state.categories.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.name}
+                                </option>
+                              ))}
+                            </select>
+                            {tx.amount !== 0 && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm split-trigger-btn"
+                                onClick={() => setSplittingTxId(tx.id)}
+                                title="Split transaction across categories"
+                                aria-label={`Split ${tx.merchant}`}
+                              >
+                                <Split size={13} />
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
                         {tx.accountName}
@@ -632,6 +713,16 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
           </div>
         )}
       </div>
+
+      {splittingTx && (
+        <SplitTransactionModal
+          transaction={splittingTx}
+          categories={state.categories}
+          onClose={() => setSplittingTxId(null)}
+          onSave={(txId, splits) => onSplitTransaction(txId, splits)}
+          onRemoveSplit={(txId) => onSplitTransaction(txId, null)}
+        />
+      )}
     </>
   );
 };

@@ -112,6 +112,7 @@ export function mergeSimpleFinPayload(
       const merchant = normalizeMerchant(description, payee);
 
       const overrideCat = prev.categoryOverrides?.[id];
+      const existingSplits = prev.transactionSplits?.[id] || existing?.splits;
       const isManual = Boolean(overrideCat || existing?.manualCategory);
       const categoryId = overrideCat
         ? overrideCat
@@ -133,6 +134,9 @@ export function mergeSimpleFinPayload(
         pending: Boolean(sfTx.pending),
         categoryId,
         manualCategory: isManual || undefined,
+        ...(Array.isArray(existingSplits) && existingSplits.length >= 2
+          ? { splits: existingSplits.map((s) => ({ ...s })) }
+          : {}),
       };
       if (tx.pending) {
         pendingMap.set(id, tx);

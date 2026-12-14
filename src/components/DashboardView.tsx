@@ -21,6 +21,7 @@ import {
   summarizeCashFlow,
 } from '../lib/analytics';
 import { formatCurrency, formatPercent, formatSignedCurrency } from '../lib/format';
+import { isTransactionSplit } from '../lib/splits';
 import { AccountsSection } from './AccountsSection';
 import { resolveDefaultOwnerName } from '../lib/stateSplit';
 
@@ -303,6 +304,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <tbody>
                 {recentTxs.map((tx) => {
                   const cat = catMap.get(tx.categoryId);
+                  const split = isTransactionSplit(tx);
                   return (
                     <tr key={tx.id}>
                       <td className="num text-muted" style={{ whiteSpace: 'nowrap' }}>
@@ -316,10 +318,35 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         </div>
                       </td>
                       <td>
-                        <span className="badge">
-                          <span className="cat-dot" style={{ background: cat?.color || '#94a3b8' }} />
-                          {cat?.name || 'Uncategorized'}
-                        </span>
+                        {split ? (
+                          <span
+                            className="badge"
+                            title={tx.splits!
+                              .map(
+                                (s) =>
+                                  `${catMap.get(s.categoryId)?.name || s.categoryId}: ${formatCurrency(
+                                    Math.abs(s.amount)
+                                  )}`
+                              )
+                              .join(', ')}
+                          >
+                            <span style={{ display: 'inline-flex', gap: 2 }}>
+                              {tx.splits!.slice(0, 3).map((s) => (
+                                <span
+                                  key={s.id}
+                                  className="cat-dot"
+                                  style={{ background: catMap.get(s.categoryId)?.color || '#94a3b8' }}
+                                />
+                              ))}
+                            </span>
+                            Split ({tx.splits!.length})
+                          </span>
+                        ) : (
+                          <span className="badge">
+                            <span className="cat-dot" style={{ background: cat?.color || '#94a3b8' }} />
+                            {cat?.name || 'Uncategorized'}
+                          </span>
+                        )}
                       </td>
                       <td
                         className={`text-right num ${tx.amount >= 0 ? 'text-emerald' : ''}`}

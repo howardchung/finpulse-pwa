@@ -1,5 +1,6 @@
 import type { Category, FilingStatus, TaxConfig, Transaction } from '../types';
 import rawTaxParams from '../data/federal-tax-params.json';
+import { expandTransactionSplits } from './splits';
 
 interface RawTaxBracket {
   rate: number;
@@ -176,7 +177,9 @@ export function extractYtdTaxMetrics(
 ): YtdTaxMetrics {
   const catMap = new Map(categories.map((c) => [c.id, c]));
   const yearPrefix = `${taxYear}-`;
-  const yearTxs = transactions.filter((t) => t.date.startsWith(yearPrefix));
+  const yearTxs = expandTransactionSplits(transactions).filter((t) =>
+    t.date.startsWith(yearPrefix)
+  );
 
   let w2Income = 0;
   let freelanceIncome = 0;

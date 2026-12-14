@@ -254,6 +254,7 @@ export interface PersistedUserState {
   categories?: Array<Record<string, unknown>>;
   rules?: PersistedRule[];
   categoryOverrides?: Record<string, string>;
+  transactionSplits?: Record<string, Array<{ id: string; amount: number; categoryId: string; memo?: string }>>;
   accountOverrides?: Record<string, PersistedAccountOverride>;
   manualAccounts?: PersistedAccount[];
   manualSnapshots?: PersistedSnapshot[];
@@ -279,6 +280,7 @@ export interface PersistedAppState {
   categories: Array<Record<string, unknown>>;
   rules: PersistedRule[];
   categoryOverrides?: Record<string, string>;
+  transactionSplits?: Record<string, Array<{ id: string; amount: number; categoryId: string; memo?: string }>>;
   snapshots: PersistedSnapshot[];
   taxConfig: Record<string, unknown>;
   taxConfigs?: Record<string, Record<string, unknown>>;

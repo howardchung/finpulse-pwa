@@ -163,6 +163,7 @@ export function mergeConflictingStates(
     snapshots,
     taxConfigs: mergeOwnerMaps(serverState.taxConfigs, clientState.taxConfigs),
     categoryBudgets: mergeOwnerMaps(serverState.categoryBudgets, clientState.categoryBudgets),
+    transactionSplits: mergeOwnerMaps(serverState.transactionSplits, clientState.transactionSplits),
     propertyValues,
   };
 }

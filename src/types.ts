@@ -123,6 +123,13 @@ export interface CategoryRule {
   matchField: 'any' | 'merchant' | 'description';
 }
 
+export interface TransactionSplit {
+  id: string;
+  amount: number; // signed, same sign as parent transaction
+  categoryId: string;
+  memo?: string;
+}
+
 export interface Transaction {
   id: string;
   accountId: string;
@@ -137,6 +144,7 @@ export interface Transaction {
   pending: boolean;
   categoryId: string;
   manualCategory?: boolean;
+  splits?: TransactionSplit[];
 }
 
 export interface NetWorthSnapshot {
@@ -224,6 +232,7 @@ export interface UserState {
   categories: Category[];
   rules: CategoryRule[];
   categoryOverrides: Record<string, string>; // txId -> categoryId
+  transactionSplits?: Record<string, TransactionSplit[]>; // txId -> split parts (2+)
   accountOverrides: Record<string, AccountOverride>; // syncedAccountId -> { type, owner }
   manualAccounts: Account[];
   manualSnapshots: NetWorthSnapshot[];
@@ -254,6 +263,7 @@ export interface AppState {
   categories: Category[];
   rules: CategoryRule[];
   categoryOverrides?: Record<string, string>;
+  transactionSplits?: Record<string, TransactionSplit[]>;
   snapshots: NetWorthSnapshot[];
   investmentYtdStartBalance?: number;
   investmentYtdContributions?: number;

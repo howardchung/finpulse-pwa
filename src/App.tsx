@@ -19,6 +19,7 @@ import type {
   CategoryRule,
   NetWorthSnapshot,
   TaxConfig,
+  TransactionSplit,
 } from './types';
 import {
   fetchServerState,
@@ -29,6 +30,7 @@ import {
 import { createDemoState } from './lib/demoData';
 import { hydrateGitHubConfigFromLocation } from './lib/githubClient';
 import { DEFAULT_OWNER, extractCategoryOverrides, normalizeOwners, replayCategorization, applyOwnerCategoryBudgets, getOwnerTaxConfig, getOwnerProjectionConfig, resolveDefaultOwnerName, resolveSyncedOwners, slugifyOwner } from './lib/stateSplit';
+import { applyTransactionSplits, extractTransactionSplits } from './lib/splits';
 import type { NetWorthProjectionConfig } from './lib/projection';
 import { formatRelativeTime } from './lib/format';
 import { DashboardView } from './components/DashboardView';
@@ -320,6 +322,40 @@ export const App: React.FC = () => {
         categoryOverrides: nextOverrides,
         transactions: prev.transactions.map(categorize),
         pendingTransactions: (prev.pendingTransactions || []).map(categorize),
+      };
+    });
+  };
+
+  const handleSplitTransaction = (txId: string, splits: TransactionSplit[] | null) => {
+    setState((prev) => {
+      const nextSplits = { ...extractTransactionSplits(prev) };
+      if (splits && splits.length >= 2) {
+        nextSplits[txId] = splits.map((s) => ({ ...s }));
+      } else {
+        delete nextSplits[txId];
+      }
+      return {
+        ...prev,
+        transactionSplits: nextSplits,
+        transactions: applyTransactionSplits(prev.transactions, nextSplits),
+        pendingTransactions: applyTransactionSplits(prev.pendingTransactions || [], nextSplits),
+      };
+    });
+  };
+
+  const handleCategorizeSplit = (txId: string, splitId: string, categoryId: string) => {
+    setState((prev) => {
+      const nextSplits = { ...extractTransactionSplits(prev) };
+      const existing = nextSplits[txId];
+      if (!existing || existing.length < 2) return prev;
+      nextSplits[txId] = existing.map((s) =>
+        s.id === splitId ? { ...s, categoryId } : s
+      );
+      return {
+        ...prev,
+        transactionSplits: nextSplits,
+        transactions: applyTransactionSplits(prev.transactions, nextSplits),
+        pendingTransactions: applyTransactionSplits(prev.pendingTransactions || [], nextSplits),
       };
     });
   };
@@ -712,17 +748,27 @@ export const App: React.FC = () => {
           delete nextOverrides[txId];
         }
       }
+      const nextSplits: Record<string, TransactionSplit[]> = {};
+      for (const [txId, splits] of Object.entries(extractTransactionSplits(prev))) {
+        nextSplits[txId] = splits.map((s) =>
+          s.categoryId === categoryId ? { ...s, categoryId: 'uncategorized' } : s
+        );
+      }
       const nextRules = prev.rules.filter((r) => r.categoryId !== categoryId);
       const clearDeleted = (t: (typeof prev.transactions)[number]) =>
         t.categoryId === categoryId ? { ...t, categoryId: 'uncategorized' } : t;
-      const replayed = replayCategorization(prev.transactions, nextRules, nextOverrides).map(
-        clearDeleted
+      const replayed = applyTransactionSplits(
+        replayCategorization(prev.transactions, nextRules, nextOverrides).map(clearDeleted),
+        nextSplits
       );
-      const replayedPending = replayCategorization(
-        prev.pendingTransactions || [],
-        nextRules,
-        nextOverrides
-      ).map(clearDeleted);
+      const replayedPending = applyTransactionSplits(
+        replayCategorization(
+          prev.pendingTransactions || [],
+          nextRules,
+          nextOverrides
+        ).map(clearDeleted),
+        nextSplits
+      );
       let categoryBudgets = prev.categoryBudgets;
       if (categoryBudgets) {
         categoryBudgets = Object.fromEntries(
@@ -738,6 +784,7 @@ export const App: React.FC = () => {
         categories: prev.categories.filter((c) => c.id !== categoryId),
         rules: nextRules,
         categoryOverrides: nextOverrides,
+        transactionSplits: nextSplits,
         transactions: replayed,
         pendingTransactions: replayedPending,
         categoryBudgets,
@@ -919,6 +966,7 @@ export const App: React.FC = () => {
               onCategorizeTransaction={handleCategorizeTransaction}
               onBulkCategorizeTransactions={handleBulkCategorizeTransactions}
               onApplyRuleToMerchant={handleApplyRuleToMerchant}
+              onSplitTransaction={handleSplitTransaction}
             />
           )}
           {tab === 'networth' && (
@@ -941,6 +989,8 @@ export const App: React.FC = () => {
             <BreakdownView
               state={scopedState}
               onCategorizeTransaction={handleCategorizeTransaction}
+              onCategorizeSplit={handleCategorizeSplit}
+              onSplitTransaction={handleSplitTransaction}
             />
           )}
           {tab === 'tax' && (

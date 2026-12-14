@@ -11,8 +11,8 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowDown, ArrowUp, ArrowUpDown, X } from 'lucide-react';
-import type { AppState } from '../types';
+import { ArrowDown, ArrowUp, ArrowUpDown, Split, X } from 'lucide-react';
+import type { AppState, TransactionSplit } from '../types';
 import {
   aggregateByCategory,
   aggregateByMerchant,
@@ -20,15 +20,21 @@ import {
   type TimeframeKey,
 } from '../lib/analytics';
 import { formatCurrency, formatSignedCurrency } from '../lib/format';
+import { expandTransactionSplits } from '../lib/splits';
+import { SplitTransactionModal } from './SplitTransactionModal';
 
 interface BreakdownViewProps {
   state: AppState;
   onCategorizeTransaction: (txId: string, categoryId: string) => void;
+  onCategorizeSplit: (txId: string, splitId: string, categoryId: string) => void;
+  onSplitTransaction: (txId: string, splits: TransactionSplit[] | null) => void;
 }
 
 export const BreakdownView: React.FC<BreakdownViewProps> = ({
   state,
   onCategorizeTransaction,
+  onCategorizeSplit,
+  onSplitTransaction,
 }) => {
   const [groupBy, setGroupBy] = useState<'category' | 'merchant'>('category');
   const [timeframe, setTimeframe] = useState<TimeframeKey>('this_month');
@@ -39,20 +45,26 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
     title: string;
     txIds: string[];
   } | null>(null);
+  const [splittingTxId, setSplittingTxId] = useState<string | null>(null);
 
   const filteredTxs = useMemo(
     () => filterTransactionsByTimeframe(state.transactions, timeframe),
     [state.transactions, timeframe]
   );
 
-  // Keep the drilldown keyed by transaction id and re-derive from current
-  // state, so recategorizing a transaction updates its row immediately instead
-  // of showing the stale snapshot captured when the row was clicked.
+  // Keep the drilldown keyed by (expanded) transaction id and re-derive from
+  // current state, so recategorizing a transaction or split updates its row
+  // immediately instead of showing the stale snapshot captured when clicked.
   const drilldownTxs = useMemo(() => {
     if (!selectedDrilldown) return [];
     const ids = new Set(selectedDrilldown.txIds);
-    return state.transactions.filter((tx) => ids.has(tx.id));
+    return expandTransactionSplits(state.transactions).filter((tx) => ids.has(tx.id));
   }, [selectedDrilldown, state.transactions]);
+
+  const splittingTx = useMemo(
+    () => (splittingTxId ? state.transactions.find((t) => t.id === splittingTxId) || null : null),
+    [splittingTxId, state.transactions]
+  );
 
   const categoryRows = useMemo(
     () => aggregateByCategory(filteredTxs, state.categories, 'expense'),
@@ -382,7 +394,20 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
                   <tr key={tx.id}>
                     <td className="num text-muted">{tx.date}</td>
                     <td>
-                      <div style={{ fontWeight: 600 }}>{tx.merchant}</div>
+                      <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
+                        {tx.merchant}
+                        {tx.parentTransactionId && (
+                          <button
+                            type="button"
+                            className="badge"
+                            style={{ cursor: 'pointer', border: '1px solid var(--border)' }}
+                            onClick={() => setSplittingTxId(tx.parentTransactionId!)}
+                            title="Edit transaction split"
+                          >
+                            <Split size={10} /> Split
+                          </button>
+                        )}
+                      </div>
                       <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{tx.description}</div>
                     </td>
                     <td className="text-muted" style={{ fontSize: 12 }}>
@@ -392,7 +417,13 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
                       <select
                         className="cat-select"
                         value={tx.categoryId}
-                        onChange={(e) => onCategorizeTransaction(tx.id, e.target.value)}
+                        onChange={(e) => {
+                          if (tx.parentTransactionId && tx.splitId) {
+                            onCategorizeSplit(tx.parentTransactionId, tx.splitId, e.target.value);
+                          } else {
+                            onCategorizeTransaction(tx.id, e.target.value);
+                          }
+                        }}
                       >
                         {state.categories.map((c) => (
                           <option key={c.id} value={c.id}>
@@ -413,6 +444,16 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
             </table>
           </div>
         </div>
+      )}
+
+      {splittingTx && (
+        <SplitTransactionModal
+          transaction={splittingTx}
+          categories={state.categories}
+          onClose={() => setSplittingTxId(null)}
+          onSave={(txId, splits) => onSplitTransaction(txId, splits)}
+          onRemoveSplit={(txId) => onSplitTransaction(txId, null)}
+        />
       )}
     </>
   );

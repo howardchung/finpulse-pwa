@@ -13,6 +13,7 @@ import type {
 import { DEFAULT_CATEGORIES, matchCategory } from './categories';
 import { DEFAULT_TAX_CONFIG } from './tax';
 import { applyPropertyValuation } from './property';
+import { applyTransactionSplits, extractTransactionSplits } from './splits';
 
 /**
  * The default user: always present, always first (hence the fallback owner
@@ -212,6 +213,7 @@ export function createDefaultUserState(): UserState {
     categories: DEFAULT_CATEGORIES,
     rules: [],
     categoryOverrides: {},
+    transactionSplits: {},
     accountOverrides: {},
     manualAccounts: [],
     manualSnapshots: [],
@@ -248,6 +250,7 @@ export function extractUserState(state: AppState): UserState {
       : DEFAULT_CATEGORIES,
     rules: Array.isArray(state.rules) ? state.rules : [],
     categoryOverrides: extractCategoryOverrides(state),
+    transactionSplits: extractTransactionSplits(state),
     accountOverrides,
     manualAccounts,
     manualSnapshots,
@@ -286,6 +289,7 @@ export function extractSyncedState(state: AppState): SyncedState {
   const clean = (tx: Transaction): Transaction => {
     const copy: Transaction = { ...tx };
     delete copy.manualCategory;
+    delete copy.splits;
     return copy;
   };
 
@@ -465,6 +469,7 @@ export function composeAppState(
   accessUrl = ''
 ): AppState {
   const categoryOverrides = user.categoryOverrides || {};
+  const transactionSplits = user.transactionSplits || {};
   const accountOverrides = user.accountOverrides || {};
   const rules = Array.isArray(user.rules) ? user.rules : [];
   const categories =
@@ -506,13 +511,13 @@ export function composeAppState(
   // `transactions` (and therefore every total) only ever holds posted entries.
   const { transactions: postedTxs, pendingTransactions: pendingTxs } =
     splitPendingTransactions(synced.transactions || [], synced.pendingTransactions || []);
-  const transactions = replayCategorization(postedTxs, rules, categoryOverrides).sort(
-    (a, b) => b.timestamp - a.timestamp
-  );
-  const pendingTransactions = replayCategorization(
-    pendingTxs,
-    rules,
-    categoryOverrides
+  const transactions = applyTransactionSplits(
+    replayCategorization(postedTxs, rules, categoryOverrides),
+    transactionSplits
+  ).sort((a, b) => b.timestamp - a.timestamp);
+  const pendingTransactions = applyTransactionSplits(
+    replayCategorization(pendingTxs, rules, categoryOverrides),
+    transactionSplits
   ).sort((a, b) => b.timestamp - a.timestamp);
 
   // Merge synced + manual net worth snapshots (manual wins on same
@@ -543,6 +548,7 @@ export function composeAppState(
     categories,
     rules,
     categoryOverrides,
+    transactionSplits,
     snapshots,
     investmentYtdStartBalance: user.investmentYtdStartBalance,
     investmentYtdContributions: user.investmentYtdContributions,

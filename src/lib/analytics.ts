@@ -1,4 +1,5 @@
 import type { Account, Category, NetWorthSnapshot, Transaction } from '../types';
+import { expandTransactionSplits, type ExpandedTransaction } from './splits';
 
 export interface MonthlyCashFlowPoint {
   month: string; // YYYY-MM
@@ -19,7 +20,7 @@ export interface CategoryAggregate {
   average: number;
   percentOfTotal: number;
   monthlyBudget?: number;
-  transactions: Transaction[];
+  transactions: ExpandedTransaction[];
 }
 
 export interface MerchantAggregate {
@@ -31,7 +32,7 @@ export interface MerchantAggregate {
   count: number;
   average: number;
   percentOfTotal: number;
-  transactions: Transaction[];
+  transactions: ExpandedTransaction[];
 }
 
 export type TimeframeKey = 'this_month' | 'last_month' | '3m' | '6m' | 'ytd' | '12m' | 'all';
@@ -110,7 +111,7 @@ export function computeMonthlyCashFlow(
     buckets.set(key, { income: 0, spend: 0 });
   }
 
-  for (const tx of transactions) {
+  for (const tx of expandTransactionSplits(transactions)) {
     const key = tx.date.slice(0, 7);
     const bucket = buckets.get(key);
     if (!bucket) continue;
@@ -182,7 +183,7 @@ export function summarizeCashFlow(
   let income = 0;
   let spend = 0;
 
-  for (const tx of transactions) {
+  for (const tx of expandTransactionSplits(transactions)) {
     const cat = catMap.get(tx.categoryId);
     income += flowAmount(tx, cat, 'income') ?? 0;
     spend += flowAmount(tx, cat, 'expense') ?? 0;
@@ -208,9 +209,9 @@ export function aggregateByCategory(
   mode: 'expense' | 'income' = 'expense'
 ): CategoryAggregate[] {
   const catMap = new Map(categories.map((c) => [c.id, c]));
-  const groups = new Map<string, Transaction[]>();
+  const groups = new Map<string, ExpandedTransaction[]>();
 
-  for (const tx of transactions) {
+  for (const tx of expandTransactionSplits(transactions)) {
     const cat = catMap.get(tx.categoryId);
     if (flowAmount(tx, cat, mode) === null) continue;
 
@@ -267,9 +268,9 @@ export function aggregateByMerchant(
   mode: 'expense' | 'income' = 'expense'
 ): MerchantAggregate[] {
   const catMap = new Map(categories.map((c) => [c.id, c]));
-  const groups = new Map<string, Transaction[]>();
+  const groups = new Map<string, ExpandedTransaction[]>();
 
-  for (const tx of transactions) {
+  for (const tx of expandTransactionSplits(transactions)) {
     const cat = catMap.get(tx.categoryId);
     if (flowAmount(tx, cat, mode) === null) continue;
 
@@ -304,14 +305,16 @@ export function aggregateByMerchant(
     }
     const primaryCat = catMap.get(primaryCategoryId);
 
+    const distinctTxCount = new Set(txs.map((t) => t.parentTransactionId ?? t.id)).size;
+
     rows.push({
       merchant,
       primaryCategoryId,
       primaryCategoryName: primaryCat?.name || 'Uncategorized',
       primaryCategoryColor: primaryCat?.color || '#94a3b8',
       total: Math.round(total * 100) / 100,
-      count: txs.length,
-      average: Math.round((total / txs.length) * 100) / 100,
+      count: distinctTxCount,
+      average: Math.round((total / distinctTxCount) * 100) / 100,
       percentOfTotal: 0,
       transactions: txs.sort((a, b) => b.timestamp - a.timestamp),
     });

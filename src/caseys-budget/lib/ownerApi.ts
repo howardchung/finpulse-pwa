@@ -1,4 +1,5 @@
 import type { AppState, SyncedState, UserState } from '../../types';
+import { expandTransactionSplits } from '../../lib/splits';
 import {
   DEFAULT_GITHUB_BRANCH,
   DEFAULT_GITHUB_PATH_PREFIX,
@@ -129,7 +130,7 @@ export function buildOwnerFinanceDataFromAppState(
         balanceDate: a.balanceDate,
         owner: a.owner || 'Default',
       })),
-      transactions: state.transactions.map((t) => ({
+      transactions: expandTransactionSplits(state.transactions).map((t) => ({
         id: t.id,
         accountId: t.accountId,
         accountName: t.accountName,
@@ -380,7 +381,13 @@ function isTaxesBudgetItem(item: BudgetItem): boolean {
 
 // Map FinPulse categoryId -> Budget sheet Column M (Category) names (lowercased, supporting legacy aliases)
 const CATEGORY_TO_BUDGET_KEYS: Record<string, string[]> = {
-  business_exp: ['business'],
+  business_fixed: ['business (fixed)', 'business fixed', 'business_fixed'],
+  business_nonfixed: [
+    'business (non-fixed)',
+    'business non-fixed',
+    'business nonfixed',
+    'business_nonfixed',
+  ],
   dining: ['dining', 'dining & drinks'],
   groceries: ['groceries'],
   shopping: ['shopping'],
@@ -392,7 +399,8 @@ const CATEGORY_TO_BUDGET_KEYS: Record<string, string[]> = {
 };
 
 const CANONICAL_CATEGORY_NAMES: Record<string, string> = {
-  business_exp: 'Business',
+  business_fixed: 'Business (Fixed)',
+  business_nonfixed: 'Business (Non-Fixed)',
   dining: 'Dining & Drinks',
   groceries: 'Groceries',
   shopping: 'Shopping',
@@ -451,7 +459,15 @@ export function aggregateSpending(
     const type = item.type.trim().toLowerCase();
     if (type === 'income') continue;
     if (isTaxesBudgetItem(item)) continue;
-    const catKey = item.rocketCategory.trim().toLowerCase();
+    let catKey = item.rocketCategory.trim().toLowerCase();
+    // When the sheet still uses the single "Business" category, partition items
+    // into fixed (scheduled/recurring) vs non-fixed (ongoing/discretionary) so
+    // targets align with business_fixed and business_nonfixed without double-counting.
+    if (catKey === 'business') {
+      const cadence = item.cadence.trim().toLowerCase();
+      const isNonFixed = !item.recurring && (cadence === 'ongoing' || item.discretionary);
+      catKey = isNonFixed ? 'business (non-fixed)' : 'business (fixed)';
+    }
     if (catKey) {
       budgetMonthlyTargets.set(catKey, (budgetMonthlyTargets.get(catKey) ?? 0) + item.monthly);
       const list = budgetItemsByKey.get(catKey) ?? [];
