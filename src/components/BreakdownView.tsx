@@ -17,6 +17,7 @@ import {
   aggregateByCategory,
   aggregateByMerchant,
   filterTransactionsByTimeframe,
+  getMonthsForTimeframe,
   type TimeframeKey,
 } from '../lib/analytics';
 import { formatCurrency, formatSignedCurrency } from '../lib/format';
@@ -82,7 +83,10 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
     [groupBy, categoryRows, merchantRows]
   );
 
-  const isSingleMonth = timeframe === 'this_month' || timeframe === 'last_month';
+  const budgetMonths = useMemo(
+    () => getMonthsForTimeframe(timeframe, filteredTxs),
+    [timeframe, filteredTxs]
+  );
 
   const sortedDrilldownTxs = useMemo(() => {
     return [...drilldownTxs].sort((a, b) => {
@@ -231,10 +235,12 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
               <tbody>
                 {groupBy === 'category'
                   ? categoryRows.map((row) => {
-                      const budgetPct =
-                        isSingleMonth && row.monthlyBudget && row.monthlyBudget > 0
-                          ? (row.total / row.monthlyBudget) * 100
+                      const scaledBudget =
+                        row.monthlyBudget && row.monthlyBudget > 0
+                          ? row.monthlyBudget * budgetMonths
                           : null;
+                      const budgetPct =
+                        scaledBudget !== null ? (row.total / scaledBudget) * 100 : null;
                       return (
                         <tr
                           key={row.categoryId}
@@ -251,19 +257,20 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
                               <span className="cat-dot" style={{ background: row.color }} />
                               {row.name}
                             </div>
-                            {budgetPct !== null && (
-                              <div style={{ marginTop: 4, maxWidth: 140 }}>
-                                <div className="progress-track">
+                            {budgetPct !== null && scaledBudget !== null && (
+                              <div style={{ marginTop: 4, maxWidth: 180 }}>
+                                <div className="progress-track" style={{ maxWidth: 140 }}>
                                   <div
                                     className="progress-fill"
                                     style={{
-                                      width: `${Math.min(100, budgetPct)}%`,
+                                      width: `${Math.max(0, Math.min(100, budgetPct))}%`,
                                       background: budgetPct > 100 ? '#ef4444' : row.color,
                                     }}
                                   />
                                 </div>
                                 <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
-                                  {Math.round(budgetPct)}% of {formatCurrency(row.monthlyBudget!, true)} budget
+                                  {Math.round(budgetPct)}% of {formatCurrency(scaledBudget, true)} budget
+                                  {budgetMonths > 1 ? ` (${budgetMonths} mo)` : ''}
                                 </span>
                               </div>
                             )}

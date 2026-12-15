@@ -80,6 +80,48 @@ export function filterTransactionsByTimeframe(
   return transactions.filter((t) => t.date >= start && t.date <= end);
 }
 
+/**
+ * Returns the number of calendar months represented by a timeframe, used to
+ * scale monthly category budgets for multi-month views.
+ * For `'all'`, counts inclusive calendar months from the earliest to latest
+ * transaction date (at least 1).
+ */
+export function getMonthsForTimeframe(
+  timeframe: TimeframeKey,
+  transactions: Transaction[] = [],
+  referenceDate: Date = new Date()
+): number {
+  switch (timeframe) {
+    case 'this_month':
+    case 'last_month':
+      return 1;
+    case '3m':
+      return 3;
+    case '6m':
+      return 6;
+    case 'ytd':
+      return referenceDate.getMonth() + 1;
+    case '12m':
+      return 12;
+    case 'all':
+    default: {
+      let minYm: string | null = null;
+      let maxYm: string | null = null;
+      for (const tx of transactions) {
+        if (!tx.date || !/^\d{4}-\d{2}/.test(tx.date)) continue;
+        const ym = tx.date.slice(0, 7);
+        if (minYm === null || ym < minYm) minYm = ym;
+        if (maxYm === null || ym > maxYm) maxYm = ym;
+      }
+      if (!minYm || !maxYm) return 1;
+      const [minY, minM] = minYm.split('-').map(Number);
+      const [maxY, maxM] = maxYm.split('-').map(Number);
+      const span = (maxY - minY) * 12 + (maxM - minM) + 1;
+      return Math.max(1, span);
+    }
+  }
+}
+
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 export function formatMonthLabel(ym: string): string {

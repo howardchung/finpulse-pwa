@@ -13,6 +13,7 @@ import {
   computeCurrentNetWorth,
   computeInvestmentYtdPerformance,
   computeMonthlyCashFlow,
+  getMonthsForTimeframe,
   summarizeCashFlow,
 } from '../lib/analytics';
 import {
@@ -359,6 +360,39 @@ describe('Analytics & Net Worth', () => {
     expect(incomeByCat.find((r) => r.categoryId === 'salary')?.total).toBe(5000);
     expect(incomeByMerch.find((r) => r.merchant === 'Employer')?.total).toBe(5000);
     expect(incomeByMerch.find((r) => r.merchant === 'Store')).toBeUndefined();
+  });
+
+  it('computes month multipliers for all breakdown timeframes', () => {
+    const refMay = new Date(2026, 4, 15); // May 15, 2026
+    const refJan = new Date(2026, 0, 10); // Jan 10, 2026
+    const refDec = new Date(2026, 11, 20); // Dec 20, 2026
+
+    expect(getMonthsForTimeframe('this_month', [], refMay)).toBe(1);
+    expect(getMonthsForTimeframe('last_month', [], refMay)).toBe(1);
+    expect(getMonthsForTimeframe('3m', [], refMay)).toBe(3);
+    expect(getMonthsForTimeframe('6m', [], refMay)).toBe(6);
+    expect(getMonthsForTimeframe('12m', [], refMay)).toBe(12);
+
+    // YTD reflects inclusive calendar months elapsed in the reference year
+    expect(getMonthsForTimeframe('ytd', [], refJan)).toBe(1);
+    expect(getMonthsForTimeframe('ytd', [], refMay)).toBe(5);
+    expect(getMonthsForTimeframe('ytd', [], refDec)).toBe(12);
+
+    // All Time spans inclusive calendar months from earliest to latest transaction
+    expect(getMonthsForTimeframe('all', [], refMay)).toBe(1);
+    expect(
+      getMonthsForTimeframe('all', [makeTx('t1', -20, 'dining', 'Cafe', '2026-04-02')], refMay)
+    ).toBe(1);
+    expect(
+      getMonthsForTimeframe(
+        'all',
+        [
+          makeTx('t1', -20, 'dining', 'Cafe', '2025-03-10'),
+          makeTx('t2', -50, 'groceries', 'Market', '2026-05-01'),
+        ],
+        refMay
+      )
+    ).toBe(15);
   });
 
   it('nets refunds in cash flow regardless of transaction order', () => {
