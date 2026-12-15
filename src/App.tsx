@@ -43,12 +43,6 @@ import { CategoriesView } from './components/CategoriesView';
 import { SimpleFinModal } from './components/SimpleFinModal';
 import { ExportModal } from './components/ExportModal';
 
-// Lazy-loaded so the FinPulse bundle excludes Casey's Budget (which also has
-// its own standalone entry in src/caseys-budget/main.tsx).
-const CaseysBudgetView = React.lazy(() =>
-  import('./caseys-budget/CaseysBudgetView').then((m) => ({ default: m.CaseysBudgetView }))
-);
-
 type TabKey =
   | 'dashboard'
   | 'transactions'
@@ -56,8 +50,7 @@ type TabKey =
   | 'cashflow'
   | 'breakdown'
   | 'tax'
-  | 'categories'
-  | 'caseys-budget';
+  | 'categories';
 
 const NAV_ITEMS: Array<{ key: TabKey; label: string; shortLabel: string; icon: React.FC<{ size?: number }> }> = [
   { key: 'dashboard', label: 'Overview', shortLabel: 'Home', icon: LayoutDashboard },
@@ -69,21 +62,16 @@ const NAV_ITEMS: Array<{ key: TabKey; label: string; shortLabel: string; icon: R
   { key: 'categories', label: 'Categories & Rules', shortLabel: 'Rules', icon: Tags },
 ];
 
-const VALID_TABS = new Set<TabKey>([...NAV_ITEMS.map((n) => n.key), 'caseys-budget']);
-
-function isCaseysBudgetPath(): boolean {
-  return typeof window !== 'undefined' && /^\/caseys-budget(\/|$)/i.test(window.location.pathname);
-}
+const VALID_TABS = new Set<TabKey>(NAV_ITEMS.map((n) => n.key));
 
 function parseHash(): { tab: TabKey; owner: string } {
   const hash = window.location.hash.replace(/^#\/?/, '');
   const [pathPart, queryPart] = hash.split('?');
   const rawTab = (pathPart || '').toLowerCase();
-  const defaultTab: TabKey = isCaseysBudgetPath() ? 'caseys-budget' : 'dashboard';
   // The former Future Net Worth page now lives on the Net Worth page;
   // keep its old links landing there instead of on the dashboard.
   const aliasedTab = rawTab === 'future-net-worth' ? 'networth' : rawTab;
-  const tab: TabKey = VALID_TABS.has(aliasedTab as TabKey) ? (aliasedTab as TabKey) : defaultTab;
+  const tab: TabKey = VALID_TABS.has(aliasedTab as TabKey) ? (aliasedTab as TabKey) : 'dashboard';
   const params = new URLSearchParams(queryPart || '');
   const rawOwner = (params.get('owner') || '').trim();
   const owner = rawOwner || DEFAULT_OWNER;
@@ -190,7 +178,7 @@ export const App: React.FC = () => {
           setState(res.state);
           saveAppState(res.state);
           if (!cancelled) setServerSyncStatus('saved');
-        } else if (initialRoute.tab !== 'caseys-budget') {
+        } else {
           // Seed user.json with current local state
           const saved = await saveServerState(state);
           serverRevisionRef.current = saved.revision;
@@ -853,21 +841,6 @@ export const App: React.FC = () => {
   };
 
   const currentNav = NAV_ITEMS.find((n) => n.key === tab) || NAV_ITEMS[0];
-
-  if (tab === 'caseys-budget') {
-    return (
-      <React.Suspense
-        fallback={<div style={{ padding: 24 }}>Loading Casey&rsquo;s Budget…</div>}
-      >
-        {/* CaseysBudgetView always targets Casey internally — never `selectedOwner`. */}
-        <CaseysBudgetView
-          state={state}
-          isOffline={isOffline}
-          onPullFromGitHub={pullLatestFromGitHub}
-        />
-      </React.Suspense>
-    );
-  }
 
   return (
     <div className="finpulse-root">

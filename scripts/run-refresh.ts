@@ -6,11 +6,13 @@ import {
   resolvePersistedOwners,
   runSimpleFinSyncOnSplitState,
   splitPersistedSyncedState,
+  summaryFileForOwner,
   syncedFileForOwner,
   type PersistedOwnerSyncedPart,
   type PersistedSyncedState,
   type PersistedUserState,
 } from './sync.js';
+import { buildOwnerSummaryFromPersistedState } from './summary.js';
 import {
   lookupKingCountyProperty,
   type KingCountyPropertyResult,
@@ -190,6 +192,30 @@ async function main(): Promise<void> {
         `Daily FinPulse sync (${dateStamp})`
       );
       console.log(`[Refresh] ${filePath} updated!`);
+    }
+  }
+
+  // Publish pre-composed per-owner summary files (e.g. finpulse-pwa/summary-casey.json)
+  // so standalone PWAs like Casey's Budget can fetch all needed bank data in a single
+  // authenticated GitHub API call without pulling user.json or replaying rules/splits.
+  const effectiveSyncedForSummary = nextSyncedState ?? prevSynced;
+  if (effectiveSyncedForSummary) {
+    for (const owner of owners) {
+      const summary = buildOwnerSummaryFromPersistedState(
+        effectiveSyncedForSummary,
+        userHint,
+        owner
+      );
+      const summaryPath = dataPath(summaryFileForOwner(owner));
+      const summaryStore = createGitHubStore({ repo, token, filePath: summaryPath });
+      console.log(
+        `[Refresh] Pushing ${summaryPath} (${summary.accounts.length} accounts, ${summary.transactions.length} transactions)...`
+      );
+      await summaryStore.push(
+        summary as unknown as Record<string, unknown>,
+        `Daily FinPulse summary for ${owner} (${dateStamp})`
+      );
+      console.log(`[Refresh] ${summaryPath} updated!`);
     }
   }
 

@@ -5,6 +5,7 @@ import { buildNetWorthSeries, computeMonthlyCashFlow } from './analytics';
 import {
   isGitHubConfigured,
   pullGitHubJson,
+  pushGitHubSummaryFile,
   pushGitHubUserState,
   USER_DATA_FILE,
 } from './githubClient';
@@ -16,9 +17,11 @@ import {
   mergeSyncedStates,
   resolveSyncedOwners,
   splitPendingTransactions,
+  summaryFileForOwner,
   syncedFileForOwner,
   type OwnerSyncedPart,
 } from './stateSplit';
+import { buildOwnerSummaryFromAppState } from './summary';
 import {
   applyTransactionSplits,
   expandTransactionSplits,
@@ -143,7 +146,23 @@ export async function saveServerState(
   state: AppState,
   baseRevision?: number
 ): Promise<{ ok: boolean; merged: boolean; revision: number; state?: AppState }> {
-  return pushGitHubUserState(extractUserState(state), baseRevision);
+  const result = await pushGitHubUserState(extractUserState(state), baseRevision);
+
+  // Best-effort refresh of per-owner pre-composed summary files (e.g.
+  // `summary-casey.json`) so standalone PWAs immediately reflect category
+  // overrides, rules, splits, and account changes without waiting for the
+  // next daily GitHub Actions refresh.
+  if (!state.demoMode) {
+    const owners = resolveSyncedOwners(state);
+    await Promise.allSettled(
+      owners.map((owner) => {
+        const summary = buildOwnerSummaryFromAppState(state, owner);
+        return pushGitHubSummaryFile(summaryFileForOwner(owner), summary, owner);
+      })
+    );
+  }
+
+  return result;
 }
 
 export async function fetchSp500YtdFromGitHub<T = unknown>(): Promise<T> {

@@ -505,6 +505,21 @@ export async function pushGitHubUserState(
   );
 }
 
+export async function pushGitHubSummaryFile<T extends { revision?: number }>(
+  filePath: string,
+  summary: T,
+  owner: string,
+  config = loadGitHubConfig()
+): Promise<{ ok: boolean; merged: boolean; revision: number }> {
+  return pushGitHubJsonFile(
+    filePath,
+    summary,
+    `Update FinPulse summary for ${owner} from PWA`,
+    summary.revision,
+    config
+  );
+}
+
 export async function triggerGitHubRefreshWorkflow(
   config = loadGitHubConfig(),
   workflowRepo = WORKFLOW_GITHUB_REPO

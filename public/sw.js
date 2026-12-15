@@ -1,16 +1,9 @@
-const CACHE_NAME = 'finpulse-pwa-v4';
+const CACHE_NAME = 'finpulse-pwa-v5';
 const APP_SHELL = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
   '/icon.svg',
-  '/caseys-budget/',
-  '/caseys-budget/index.html',
-  '/caseys-budget.webmanifest',
-  '/caseys-budget-icon.svg',
-  '/caseys-budget-icon-192.png',
-  '/caseys-budget-icon-512.png',
-  '/caseys-budget-apple-touch-icon.png',
 ];
 
 self.addEventListener('install', (event) => {
@@ -46,17 +39,14 @@ self.addEventListener('fetch', (event) => {
 
   // Navigation requests: network-first with cached entry-point HTML fallback
   if (request.mode === 'navigate') {
-    const shellPath = url.pathname.startsWith('/caseys-budget')
-      ? '/caseys-budget/index.html'
-      : '/index.html';
     event.respondWith(
       fetch(request)
         .then((res) => {
           const clone = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(shellPath, clone));
+          caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', clone));
           return res;
         })
-        .catch(() => caches.match(shellPath).then((hit) => hit || caches.match('/index.html')))
+        .catch(() => caches.match('/index.html'))
     );
     return;
   }

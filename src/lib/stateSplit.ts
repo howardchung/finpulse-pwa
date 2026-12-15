@@ -53,6 +53,16 @@ export function syncedFileForOwner(owner: string, owners?: readonly string[]): s
 }
 
 /**
+ * Stable per-owner pre-composed summary filename (e.g. `summary-casey.json`).
+ * Always uses the owner's slug (never `summary-default.json`) so an external
+ * PWA can fetch a single owner's summary in one authenticated GitHub API call
+ * without first reading `user.json`.
+ */
+export function summaryFileForOwner(owner: string): string {
+  return `summary-${slugifyOwner(owner)}.json`;
+}
+
+/**
  * Resolves the ordered owner list that gets per-owner synced files: the
  * default user first (it is the fallback owner for anything without a
  * recognized owner), then any additional owners explicitly listed in
