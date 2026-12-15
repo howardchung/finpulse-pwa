@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Account, PropertyValuation, Transaction } from '../types';
-import { DEFAULT_CATEGORIES, matchCategory, migrateCategoryNames, normalizeMerchant } from '../lib/categories';
+import { DEFAULT_CATEGORIES, matchCategory, normalizeMerchant, syncDefaultCategories } from '../lib/categories';
 import {
   aggregateByCategory,
   aggregateByMerchant,
@@ -563,19 +563,33 @@ describe('Federal Tax Estimator', () => {
     expect(est.selfEmploymentNet).toBe(17150);
   });
 
-  it('migrates legacy Business (Fixed) and Business (Non-Fixed) names without clobbering custom names', () => {
-    const migrated = migrateCategoryNames([
-      { id: 'business_fixed', name: 'Business (Fixed)', kind: 'expense', color: '#0f766e', taxTag: 'business_expense' },
+  it('syncs built-in category metadata from DEFAULT_CATEGORIES while preserving budgets and custom categories', () => {
+    const synced = syncDefaultCategories([
+      { id: 'business_fixed', name: 'Business (Fixed)', kind: 'expense', color: '#000000', monthlyBudget: 1200 },
       { id: 'business_nonfixed', name: 'Business (Non-Fixed)', kind: 'expense', color: '#0891b2', taxTag: 'business_expense' },
-      { id: 'groceries', name: 'Groceries', kind: 'expense', color: '#f59e0b' },
+      { id: 'cat_custom', name: 'Custom Bucket', kind: 'expense', color: '#123456', monthlyBudget: 300 },
     ]);
-    expect(migrated.find((c) => c.id === 'business_fixed')?.name).toBe('Business');
-    expect(migrated.find((c) => c.id === 'business_nonfixed')?.name).toBe('Business Goods');
-
-    const custom = [
-      { id: 'business_fixed', name: 'Practice Overhead', kind: 'expense' as const, color: '#0f766e' },
-    ];
-    expect(migrateCategoryNames(custom)).toBe(custom);
+    const biz = synced.find((c) => c.id === 'business_fixed');
+    expect(biz).toEqual({
+      id: 'business_fixed',
+      name: 'Business',
+      kind: 'expense',
+      color: '#0f766e',
+      taxTag: 'business_expense',
+      monthlyBudget: 1200,
+    });
+    expect(synced.find((c) => c.id === 'business_nonfixed')?.name).toBe('Business Goods');
+    expect(synced.find((c) => c.id === 'cat_custom')).toEqual({
+      id: 'cat_custom',
+      name: 'Custom Bucket',
+      kind: 'expense',
+      color: '#123456',
+      monthlyBudget: 300,
+    });
+    // Deleted built-in categories are not re-added
+    expect(synced.find((c) => c.id === 'groceries')).toBeUndefined();
+    // Already up-to-date list returns the same reference
+    expect(syncDefaultCategories(synced)).toBe(synced);
   });
 
   it('categorizes IRS payments as transfers (no Taxes category)', () => {

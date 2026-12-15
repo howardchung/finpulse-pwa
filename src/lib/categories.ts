@@ -27,24 +27,34 @@ export const DEFAULT_CATEGORIES: Category[] = [
   { id: 'transfer', name: 'Transfers & Payments', kind: 'transfer', color: '#475569' },
 ];
 
-const LEGACY_CATEGORY_RENAMES: Record<string, Record<string, string>> = {
-  business_fixed: { 'Business (Fixed)': 'Business' },
-  business_nonfixed: { 'Business (Non-Fixed)': 'Business Goods' },
-};
+const DEFAULT_CATEGORY_MAP = new Map(DEFAULT_CATEGORIES.map((c) => [c.id, c]));
 
 /**
- * Updates persisted default category names when built-in categories are renamed,
- * without overwriting custom names chosen by the user.
+ * Keeps built-in category definitions (name, kind, color, taxTag) in sync with
+ * DEFAULT_CATEGORIES on load, while preserving user-configured monthlyBudget,
+ * custom categories, and deleted built-in categories.
  */
-export function migrateCategoryNames(categories: Category[]): Category[] {
+export function syncDefaultCategories(categories: Category[]): Category[] {
   let changed = false;
   const next = categories.map((cat) => {
-    const renamed = LEGACY_CATEGORY_RENAMES[cat.id]?.[cat.name];
-    if (renamed) {
-      changed = true;
-      return { ...cat, name: renamed };
+    const def = DEFAULT_CATEGORY_MAP.get(cat.id);
+    if (!def) return cat;
+    if (
+      cat.name === def.name &&
+      cat.kind === def.kind &&
+      cat.color === def.color &&
+      cat.taxTag === def.taxTag
+    ) {
+      return cat;
     }
-    return cat;
+    changed = true;
+    return {
+      ...cat,
+      name: def.name,
+      kind: def.kind,
+      color: def.color,
+      taxTag: def.taxTag,
+    };
   });
   return changed ? next : categories;
 }
