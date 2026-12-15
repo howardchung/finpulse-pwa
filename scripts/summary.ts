@@ -10,61 +10,33 @@ import {
   type PersistedUserState,
 } from './sync.js';
 
-export interface SummaryAccount {
-  id: string;
-  name: string;
-  institution: string;
-  type: string;
-  currency: string;
-  balance: number;
-  availableBalance: number;
-  balanceDate: number;
-  owner: string;
+export interface SummaryBalances {
+  businessChecking: number | null;
+  personalChecking: number | null;
+  personalSavings: number;
+  creditCardDebt: number | null;
 }
 
 export interface SummaryTransaction {
   id: string;
-  accountId: string;
-  accountName: string;
-  date: string;
-  timestamp: number;
-  amount: number;
+  date: string; // YYYY-MM-DD
+  amount: number; // negative = expense, positive = refund
   merchant: string;
-  description: string;
-  payee: string;
-  pending: boolean;
+  account: string;
   categoryId: string;
-  categoryName: string;
-  categoryKind: 'expense' | 'income' | 'transfer' | string;
-}
-
-export interface SummaryBalances {
-  businessChecking: number | null;
-  businessCheckingAvailable: number | null;
-  businessCheckingName: string | null;
-  businessSavings: number;
-  personalChecking: number | null;
-  personalCheckingAvailable: number | null;
-  personalCheckingName: string | null;
-  personalSavings: number;
-  creditCardDebt: number | null;
 }
 
 export interface OwnerSummaryPayload {
   version: number;
   revision?: number;
   generatedAt: number;
-  owner: string;
   lastSyncedAt: number;
-  summary: {
-    accountCount: number;
-    assets: number;
-    liabilities: number;
-    netWorth: number;
-  };
   balances: SummaryBalances;
-  accounts: SummaryAccount[];
-  transactionCount: number;
+  /** Recorded income totals by YYYY-MM (latest 12 months). */
+  monthlyIncome: Record<string, number>;
+  /** Category display names referenced by `transactions` (categoryId -> name). */
+  categories: Record<string, string>;
+  /** Posted expense transactions for the latest 12 months, newest first (transfers & taxes excluded). */
   transactions: SummaryTransaction[];
 }
 
@@ -72,6 +44,27 @@ interface CategoryMeta {
   id: string;
   name: string;
   kind: string;
+}
+
+const MAX_SUMMARY_MONTHS = 12;
+
+const TAXES_CATEGORY_IDS = new Set(['taxes_paid', 'tax_paid', 'taxes']);
+const TAXES_CATEGORY_NAMES = new Set(['taxes', 'taxes paid']);
+
+function isTaxesCategory(categoryId: string, categoryName?: string): boolean {
+  return (
+    TAXES_CATEGORY_IDS.has(categoryId.trim().toLowerCase()) ||
+    TAXES_CATEGORY_NAMES.has((categoryName ?? '').trim().toLowerCase())
+  );
+}
+
+export function shortAccountLabel(name: string): string {
+  if (/bus.*chk/i.test(name)) return 'Bus Checking';
+  if (/total checking/i.test(name)) return 'Personal Checking';
+  if (/sapphire/i.test(name)) return 'Chase Sapphire';
+  if (/delta|skymiles/i.test(name)) return 'AmEx Delta';
+  if (/savings/i.test(name)) return 'Savings';
+  return name.replace(/\s*\(\d+\)\s*$/, '').trim() || name;
 }
 
 const DEFAULT_CATEGORY_META: ReadonlyArray<CategoryMeta> = [
@@ -107,7 +100,6 @@ function buildCategoryMap(
     for (const raw of userCategories) {
       const id = typeof raw?.id === 'string' ? raw.id : '';
       if (!id) continue;
-      // Built-in metadata stays in sync with DEFAULT_CATEGORY_META, matching syncDefaultCategories.
       const builtIn = DEFAULT_CATEGORY_MAP.get(id);
       if (builtIn) {
         map.set(id, builtIn);
@@ -127,17 +119,12 @@ function buildCategoryMap(
   return map;
 }
 
-export function extractSummaryBalances(accounts: SummaryAccount[]): SummaryBalances {
+export function extractSummaryBalances(
+  accounts: Array<Pick<PersistedAccount, 'name' | 'type' | 'balance'>>
+): SummaryBalances {
   let businessChecking: number | null = null;
-  let businessCheckingAvailable: number | null = null;
-  let businessCheckingName: string | null = null;
-  let businessSavings = 0;
-
   let personalChecking: number | null = null;
-  let personalCheckingAvailable: number | null = null;
-  let personalCheckingName: string | null = null;
   let personalSavings = 0;
-
   let creditCardDebt: number | null = null;
 
   for (const acc of accounts) {
@@ -157,49 +144,35 @@ export function extractSummaryBalances(accounts: SummaryAccount[]): SummaryBalan
     const isSavings = typeLower === 'savings' || /\bsav\b|savings/i.test(acc.name);
 
     if (isBusiness) {
-      if (isSavings) {
-        businessSavings += acc.balance;
-      } else {
+      if (!isSavings) {
         businessChecking = (businessChecking ?? 0) + acc.balance;
-        businessCheckingAvailable =
-          (businessCheckingAvailable ?? 0) + (acc.availableBalance || acc.balance);
-        businessCheckingName = businessCheckingName
-          ? `${businessCheckingName}, ${acc.name}`
-          : acc.name;
       }
     } else if (isSavings) {
       personalSavings += acc.balance;
     } else if (typeLower === 'checking') {
       personalChecking = (personalChecking ?? 0) + acc.balance;
-      personalCheckingAvailable =
-        (personalCheckingAvailable ?? 0) + (acc.availableBalance || acc.balance);
-      personalCheckingName = personalCheckingName
-        ? `${personalCheckingName}, ${acc.name}`
-        : acc.name;
     }
   }
 
   return {
     businessChecking,
-    businessCheckingAvailable,
-    businessCheckingName,
-    businessSavings,
     personalChecking,
-    personalCheckingAvailable,
-    personalCheckingName,
     personalSavings,
     creditCardDebt,
   };
 }
 
+function roundCents(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
 /**
- * Builds a pre-composed, self-contained summary payload for a single owner
- * from the combined (or per-owner) `PersistedSyncedState` and `PersistedUserState`.
- *
- * Replays account overrides, property valuations, categorization overrides &
- * rules, transaction splits, and category metadata so external PWAs (like
- * Casey's Budget) can fetch one JSON file via GitHub Contents API without
- * pulling `user.json` or duplicating FinPulse's composition logic.
+ * Builds a minimal, self-contained summary payload for a single owner with
+ * only the data needed by the standalone budget PWA:
+ * - 4 live balance figures (businessChecking, personalChecking, personalSavings, creditCardDebt)
+ * - Monthly recorded income totals (latest 12 months)
+ * - Latest 12 months of posted expense transactions (transfers & taxes excluded,
+ *   splits expanded, categories resolved, and account names shortened).
  */
 export function buildOwnerSummaryFromPersistedState(
   synced: PersistedSyncedState,
@@ -219,39 +192,33 @@ export function buildOwnerSummaryFromPersistedState(
   const catMap = buildCategoryMap(userHint?.categories);
   const propertyValues = synced.propertyValues || {};
 
-  const toSummaryAccount = (acc: PersistedAccount, resolvedOwner: string, resolvedType: string): SummaryAccount => ({
-    id: acc.id,
-    name: acc.name,
-    institution: acc.institution || '',
-    type: resolvedType || 'checking',
-    currency: acc.currency || 'USD',
-    balance: acc.balance,
-    availableBalance: acc.availableBalance ?? acc.balance,
-    balanceDate: acc.balanceDate ?? 0,
-    owner: resolvedOwner,
-  });
+  const ownerAccounts: Array<{ id: string; name: string; type: string; balance: number }> = [];
+  for (const acc of synced.accounts || []) {
+    if (acc.isManual) continue;
+    const ov = accountOverrides[acc.id];
+    const accOwner = normalizePersistedOwner(ov?.owner || acc.owner, resolvedOwners);
+    if (accOwner.trim().toLowerCase() !== targetLower) continue;
+    ownerAccounts.push({
+      id: acc.id,
+      name: acc.name,
+      type: ov?.type || acc.type || 'checking',
+      balance: acc.balance,
+    });
+  }
+  for (const acc of userHint?.manualAccounts || []) {
+    const valuation = propertyValues[acc.id];
+    const valued = valuation ? applyPropertyValuation(acc, valuation) : acc;
+    const accOwner = normalizePersistedOwner(valued.owner, resolvedOwners);
+    if (accOwner.trim().toLowerCase() !== targetLower) continue;
+    ownerAccounts.push({
+      id: valued.id,
+      name: valued.name,
+      type: valued.type || 'checking',
+      balance: valued.balance,
+    });
+  }
 
-  const syncedAccounts: SummaryAccount[] = (synced.accounts || [])
-    .filter((a) => !a.isManual)
-    .map((acc) => {
-      const ov = accountOverrides[acc.id];
-      const accOwner = normalizePersistedOwner(ov?.owner || acc.owner, resolvedOwners);
-      const accType = ov?.type || acc.type;
-      return toSummaryAccount(acc, accOwner, accType);
-    })
-    .filter((a) => a.owner.trim().toLowerCase() === targetLower);
-
-  const manualAccounts: SummaryAccount[] = (userHint?.manualAccounts || [])
-    .map((acc) => {
-      const valuation = propertyValues[acc.id];
-      const valued = valuation ? applyPropertyValuation(acc, valuation) : acc;
-      const accOwner = normalizePersistedOwner(valued.owner, resolvedOwners);
-      return toSummaryAccount(valued, accOwner, valued.type);
-    })
-    .filter((a) => a.owner.trim().toLowerCase() === targetLower);
-
-  const accounts: SummaryAccount[] = [...syncedAccounts, ...manualAccounts];
-  const accountIdSet = new Set(accounts.map((a) => a.id));
+  const accountIdSet = new Set(ownerAccounts.map((a) => a.id));
 
   // Posted transactions only (pending excluded), newest first.
   const { transactions: postedTxs } = splitPersistedPendingTransactions(
@@ -259,79 +226,88 @@ export function buildOwnerSummaryFromPersistedState(
     synced.pendingTransactions || []
   );
 
-  const transactions: SummaryTransaction[] = [];
+  // Determine the latest 12 calendar months present for this owner.
+  const allMonthsSet = new Set<string>();
+  const ownerPosted: PersistedTransaction[] = [];
   for (const tx of postedTxs) {
     if (!accountIdSet.has(tx.accountId)) continue;
+    ownerPosted.push(tx);
+    if (tx.date && tx.date.length >= 7) {
+      allMonthsSet.add(tx.date.slice(0, 7));
+    }
+  }
+  const keptMonths = new Set(Array.from(allMonthsSet).sort().slice(-MAX_SUMMARY_MONTHS));
 
+  const monthlyIncome: Record<string, number> = {};
+  const categories: Record<string, string> = {};
+  const transactions: SummaryTransaction[] = [];
+
+  const pushEntry = (
+    id: string,
+    date: string,
+    amount: number,
+    merchant: string,
+    accountName: string,
+    categoryId: string
+  ) => {
+    const ym = date.slice(0, 7);
+    if (!ym || !keptMonths.has(ym)) return;
+
+    const cid = categoryId || 'uncategorized';
+    const cat = catMap.get(cid);
+    const cname = cat?.name || 'Uncategorized';
+    const ckind = cat?.kind || 'expense';
+
+    if (isTaxesCategory(cid, cname)) return;
+    if (ckind === 'income') {
+      monthlyIncome[ym] = roundCents((monthlyIncome[ym] ?? 0) + amount);
+      return;
+    }
+    if (ckind !== 'expense') return;
+
+    categories[cid] = cname;
+    transactions.push({
+      id,
+      date,
+      amount: roundCents(amount),
+      merchant,
+      account: shortAccountLabel(accountName),
+      categoryId: cid,
+    });
+  };
+
+  for (const tx of ownerPosted) {
+    const baseMerchant = tx.merchant || tx.payee || tx.description;
     const splits = transactionSplits[tx.id];
     if (Array.isArray(splits) && splits.length >= 2) {
       for (const split of splits) {
-        const cid = split.categoryId || 'uncategorized';
-        const cat = catMap.get(cid);
-        transactions.push({
-          id: `${tx.id}::split:${split.id}`,
-          accountId: tx.accountId,
-          accountName: tx.accountName,
-          date: tx.date,
-          timestamp: tx.timestamp,
-          amount: split.amount,
-          merchant: tx.merchant,
-          description: split.memo ? `${tx.description} (${split.memo})` : tx.description,
-          payee: tx.payee,
-          pending: false,
-          categoryId: cid,
-          categoryName: cat?.name || 'Uncategorized',
-          categoryKind: cat?.kind || 'expense',
-        });
+        const label = split.memo ? `${baseMerchant} (${split.memo})` : baseMerchant;
+        pushEntry(
+          `${tx.id}::split:${split.id}`,
+          tx.date,
+          split.amount,
+          label,
+          tx.accountName,
+          split.categoryId
+        );
       }
       continue;
     }
 
     const cid =
       categoryOverrides[tx.id] ||
-      matchCategoryServer(tx as PersistedTransaction, rules) ||
+      matchCategoryServer(tx, rules) ||
       'uncategorized';
-    const cat = catMap.get(cid);
-    transactions.push({
-      id: tx.id,
-      accountId: tx.accountId,
-      accountName: tx.accountName,
-      date: tx.date,
-      timestamp: tx.timestamp,
-      amount: tx.amount,
-      merchant: tx.merchant,
-      description: tx.description,
-      payee: tx.payee,
-      pending: false,
-      categoryId: cid,
-      categoryName: cat?.name || 'Uncategorized',
-      categoryKind: cat?.kind || 'expense',
-    });
-  }
-
-  transactions.sort((a, b) => b.timestamp - a.timestamp);
-
-  let assets = 0;
-  let liabilities = 0;
-  for (const acc of accounts) {
-    if (acc.balance >= 0) assets += acc.balance;
-    else liabilities += Math.abs(acc.balance);
+    pushEntry(tx.id, tx.date, tx.amount, baseMerchant, tx.accountName, cid);
   }
 
   return {
-    version: 1,
+    version: 2,
     generatedAt: now,
-    owner: canonicalOwner,
     lastSyncedAt: typeof synced.lastSyncedAt === 'number' ? synced.lastSyncedAt : now,
-    summary: {
-      accountCount: accounts.length,
-      assets,
-      liabilities,
-      netWorth: assets - liabilities,
-    },
-    balances: extractSummaryBalances(accounts),
-    accounts,
-    transactionCount: transactions.length,
+    balances: extractSummaryBalances(ownerAccounts),
+    monthlyIncome,
+    categories,
     transactions,
   };
 }
