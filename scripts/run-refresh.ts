@@ -209,7 +209,7 @@ async function main(): Promise<void> {
       const summaryPath = dataPath(summaryFileForOwner(owner));
       const summaryStore = createGitHubStore({ repo, token, filePath: summaryPath });
       console.log(
-        `[Refresh] Pushing ${summaryPath} (${summary.accounts.length} accounts, ${summary.transactions.length} transactions)...`
+        `[Refresh] Pushing ${summaryPath} (${summary.transactions.length} transactions)...`
       );
       await summaryStore.push(
         summary as unknown as Record<string, unknown>,
