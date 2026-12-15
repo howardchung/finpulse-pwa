@@ -118,7 +118,7 @@ export function mergeSimpleFinPayload(
         ? overrideCat
         : existing?.manualCategory
           ? existing.categoryId
-          : matchCategory({ description, payee, merchant, amount }, prev.rules);
+          : matchCategory({ accountId: sfAcc.id, description, payee, merchant, amount }, prev.rules);
 
       const tx: Transaction = {
         id,

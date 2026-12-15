@@ -185,7 +185,7 @@ export function extractCategoryOverrides(
 
 /**
  * Pure categorization replay: applies manual overrides first, otherwise runs
- * user rules + default rules via `matchCategory`.
+ * user rules via `matchCategory`.
  */
 export function replayCategorization(
   transactions: Transaction[],

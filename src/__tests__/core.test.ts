@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Account, PropertyValuation, Transaction } from '../types';
-import { DEFAULT_CATEGORIES, matchCategory, normalizeMerchant, syncDefaultCategories } from '../lib/categories';
+import {
+  DEFAULT_CATEGORIES,
+  matchCategory,
+  normalizeMerchant,
+  syncDefaultCategories,
+} from '../lib/categories';
 import {
   aggregateByCategory,
   aggregateByMerchant,
@@ -185,48 +190,108 @@ describe('Merchant normalization & categorization', () => {
     expect(normalizeMerchant('POS DEBIT TST* NOPA BISTRO CA')).toBe('Nopa Bistro');
   });
 
-  it('prioritizes user rules over default rules', () => {
+  it('evaluates rules in order without hidden default or Payment/Stripe fallbacks', () => {
     const customRules = [
       { id: 'u1', pattern: 'amazon', categoryId: 'business_nonfixed', matchField: 'any' as const },
+      { id: 'u2', pattern: 'amzn', categoryId: 'shopping', matchField: 'any' as const },
     ];
-    const cat = matchCategory(
-      { description: 'AMZN MKTP US', payee: '', merchant: 'Amazon', amount: -89.5 },
-      customRules
-    );
-    expect(cat).toBe('business_nonfixed');
-  });
-
-  it('prioritizes user rules over the Stripe special case', () => {
-    const customRules = [
-      {
-        id: 'u1',
-        pattern: 'stripe integrate',
-        categoryId: 'freelance',
-        matchField: 'any' as const,
-      },
-    ];
-    const cat = matchCategory(
-      {
-        description: 'ORIG CO NAME:Stripe Integrate CO ENTRY DESCR:TRANSFER SEC:CCD',
-        payee: 'Stripe',
-        merchant: 'Stripe',
-        amount: 232.14,
-      },
-      customRules
-    );
-    expect(cat).toBe('freelance');
-  });
-
-  it('keeps Stripe/Payment specials when no user rule matches', () => {
     expect(
       matchCategory(
-        { description: 'STRIPE PAYOUT', payee: 'Stripe', merchant: 'Stripe', amount: 100 },
-        []
+        { description: 'AMZN MKTP US', payee: '', merchant: 'Amazon', amount: -89.5 },
+        customRules
       )
-    ).toBe('other_income');
+    ).toBe('business_nonfixed');
+
+    // Empty rules list has no hidden default rules or Payment/Stripe fallbacks
+    expect(
+      matchCategory({ description: 'TRADER JOE #142', payee: '', merchant: "Trader Joe's", amount: -45 }, [])
+    ).toBe('uncategorized');
     expect(
       matchCategory({ description: 'Payment', payee: '', merchant: 'Payment', amount: -100 }, [])
-    ).toBe('transfer');
+    ).toBe('uncategorized');
+    expect(
+      matchCategory({ description: 'STRIPE PAYOUT', payee: 'Stripe', merchant: 'Stripe', amount: 100 }, [])
+    ).toBe('other_income');
+    expect(
+      matchCategory({ description: 'STRIPE CHARGE', payee: 'Stripe', merchant: 'Stripe', amount: -50 }, [])
+    ).toBe('uncategorized');
+  });
+
+  it('matches rules by account, amount direction, exact amount, range, and combined conditions', () => {
+    const rules = [
+      // Account-only rule (empty pattern)
+      { id: 'r_acct', pattern: '', categoryId: 'business_fixed', matchField: 'any' as const, accountId: 'acc_biz' },
+      // Keyword + inflow direction
+      { id: 'r_stripe_in', pattern: 'stripe', categoryId: 'freelance', matchField: 'any' as const, amountSign: 'inflow' as const },
+      // Keyword + outflow direction
+      { id: 'r_stripe_out', pattern: 'stripe', categoryId: 'business_nonfixed', matchField: 'any' as const, amountSign: 'outflow' as const },
+      // Exact amount (min === max)
+      { id: 'r_rent', pattern: '', categoryId: 'housing', matchField: 'any' as const, amountSign: 'outflow' as const, amountMin: 2400, amountMax: 2400 },
+      // Amount range with account
+      { id: 'r_coffee', pattern: 'cafe', categoryId: 'dining', matchField: 'any' as const, accountId: 'acc_cc', amountMax: 15 },
+      // Empty rule with no conditions should never match
+      { id: 'r_empty', pattern: '   ', categoryId: 'charity', matchField: 'any' as const },
+    ];
+
+    expect(
+      matchCategory({ accountId: 'acc_biz', description: 'Random Vendor', payee: '', merchant: 'Random Vendor', amount: -99 }, rules)
+    ).toBe('business_fixed');
+    expect(
+      matchCategory({ accountId: 'acc_personal', description: 'Random Vendor', payee: '', merchant: 'Random Vendor', amount: -99 }, rules)
+    ).toBe('uncategorized');
+
+    expect(
+      matchCategory({ accountId: 'acc_chk', description: 'STRIPE PAYOUT', payee: 'Stripe', merchant: 'Stripe', amount: 500 }, rules)
+    ).toBe('freelance');
+    expect(
+      matchCategory({ accountId: 'acc_chk', description: 'STRIPE FEE', payee: 'Stripe', merchant: 'Stripe', amount: -25 }, rules)
+    ).toBe('business_nonfixed');
+
+    expect(
+      matchCategory({ accountId: 'acc_chk', description: 'ACH DEBIT', payee: '', merchant: 'ACH', amount: -2400 }, rules)
+    ).toBe('housing');
+    expect(
+      matchCategory({ accountId: 'acc_chk', description: 'ACH CREDIT', payee: '', merchant: 'ACH', amount: 2400 }, rules)
+    ).toBe('other_income');
+
+    expect(
+      matchCategory({ accountId: 'acc_cc', description: 'LOCAL CAFE', payee: '', merchant: 'Local Cafe', amount: -12.5 }, rules)
+    ).toBe('dining');
+    expect(
+      matchCategory({ accountId: 'acc_cc', description: 'LOCAL CAFE', payee: '', merchant: 'Local Cafe', amount: -45 }, rules)
+    ).toBe('uncategorized');
+
+    // Server sync matcher supports accountId and amount conditions identically
+    const payload: SimpleFinPayload = {
+      accounts: [
+        {
+          id: 'acc_biz',
+          name: 'Business Card',
+          balance: '-500.00',
+          transactions: [
+            { id: 't1', posted: 1700000000, amount: '-88.00', description: 'OFFICE DEPOT' },
+          ],
+        },
+        {
+          id: 'acc_chk',
+          name: 'Checking',
+          balance: '3000.00',
+          transactions: [
+            { id: 't2', posted: 1700000000, amount: '-2400.00', description: 'CHECK 1042' },
+            { id: 't3', posted: 1700000000, amount: '350.00', description: 'STRIPE TRANSFER' },
+          ],
+        },
+      ],
+    };
+    const synced = mergeSimpleFinIntoSyncedState(
+      { version: 1, demoMode: false, lastSyncedAt: null, syncErrors: [], accounts: [], transactions: [], snapshots: [] },
+      payload,
+      1700000000000,
+      { version: 1, rules }
+    );
+    expect(synced.transactions.find((t) => t.id === 'acc_biz:t1')?.categoryId).toBe('business_fixed');
+    expect(synced.transactions.find((t) => t.id === 'acc_chk:t2')?.categoryId).toBe('housing');
+    expect(synced.transactions.find((t) => t.id === 'acc_chk:t3')?.categoryId).toBe('freelance');
   });
 });
 
@@ -592,10 +657,8 @@ describe('Federal Tax Estimator', () => {
     expect(syncDefaultCategories(synced)).toBe(synced);
   });
 
-  it('categorizes IRS payments as transfers (no Taxes category)', () => {
+  it('does not include a Taxes category in DEFAULT_CATEGORIES', () => {
     expect(DEFAULT_CATEGORIES.find((c) => c.id === 'taxes_paid')).toBeUndefined();
-    expect(matchCategory(makeTx('irs0', -100, 'uncategorized', 'IRS Tax Payment'), [])).toBe('transfer');
-    expect(matchCategory(makeTx('irs1', -100, 'uncategorized', 'IRS USATAXPYMT'), [])).toBe('transfer');
   });
 
   it('includes Self-Employment tax and 50% SE deduction for 1099 income', () => {

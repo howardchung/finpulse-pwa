@@ -116,11 +116,22 @@ export interface Category {
   taxTag?: TaxTag;
 }
 
+export type RuleAmountSign = 'inflow' | 'outflow';
+
 export interface CategoryRule {
   id: string;
+  /** Optional text pattern; may be empty when accountId or an amount filter is set. */
   pattern: string;
   categoryId: string;
   matchField: 'any' | 'merchant' | 'description';
+  /** Optional account ID filter (exact match on tx.accountId). */
+  accountId?: string;
+  /** Optional direction filter: inflow (amount > 0) or outflow (amount < 0). */
+  amountSign?: RuleAmountSign;
+  /** Optional minimum absolute dollar amount (inclusive). */
+  amountMin?: number;
+  /** Optional maximum absolute dollar amount (inclusive). */
+  amountMax?: number;
 }
 
 export interface TransactionSplit {

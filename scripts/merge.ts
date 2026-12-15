@@ -41,13 +41,22 @@ export function mergeConflictingStates(
   }
   const categories = Array.from(catMap.values());
 
-  // 2. Merge Rules (union by normalized pattern; client wins on overlap)
+  // 2. Merge Rules (union by normalized condition key; client wins on overlap)
+  const ruleKey = (r: PersistedRule) =>
+    [
+      r.pattern.trim().toLowerCase(),
+      r.matchField,
+      r.accountId || '',
+      r.amountSign || '',
+      r.amountMin ?? '',
+      r.amountMax ?? '',
+    ].join('|');
   const ruleMap = new Map<string, PersistedRule>();
   for (const r of serverState.rules || []) {
-    ruleMap.set(r.pattern.trim().toLowerCase(), r);
+    ruleMap.set(ruleKey(r), r);
   }
   for (const r of clientState.rules || []) {
-    ruleMap.set(r.pattern.trim().toLowerCase(), r);
+    ruleMap.set(ruleKey(r), r);
   }
   const rules = Array.from(ruleMap.values());
 

@@ -38,6 +38,7 @@ export function loadAppState(): AppState {
       return createDemoState();
     }
     parsed.categories = syncDefaultCategories(parsed.categories);
+    parsed.rules = Array.isArray(parsed.rules) ? parsed.rules : [];
     // Migrate any pending entries still intermixed in `transactions` (states
     // saved before the split) into the separate pending list.
     const split = splitPendingTransactions(

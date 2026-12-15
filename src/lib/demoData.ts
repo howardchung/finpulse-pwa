@@ -1,6 +1,48 @@
-import type { Account, AppState, NetWorthSnapshot, Transaction } from '../types';
-import { DEFAULT_CATEGORIES, DEFAULT_RULES, matchCategory, normalizeMerchant } from './categories';
+import type { Account, AppState, CategoryRule, NetWorthSnapshot, Transaction } from '../types';
+import { DEFAULT_CATEGORIES, matchCategory, normalizeMerchant } from './categories';
 import { DEFAULT_TAX_CONFIG } from './tax';
+
+const DEMO_RULES: CategoryRule[] = [
+  ['dividend', 'investment_inc'],
+  ['interest earned', 'investment_inc'],
+  ['credit card payment', 'transfer'],
+  ['autopay', 'transfer'],
+  ['irs', 'transfer'],
+  ['payroll', 'salary'],
+  ['consulting', 'freelance'],
+  ['apartments rent', 'housing'],
+  ['pg&e', 'utilities'],
+  ['xfinity', 'utilities'],
+  ['geico', 'transport'],
+  ['trader joe', 'groceries'],
+  ['whole foods', 'groceries'],
+  ['costco', 'groceries'],
+  ['starbucks', 'dining'],
+  ['chipotle', 'dining'],
+  ['tst*', 'dining'],
+  ['sweetgreen', 'dining'],
+  ['doordash', 'dining'],
+  ['blue bottle', 'dining'],
+  ['shell', 'transport'],
+  ['uber', 'transport'],
+  ['chevron', 'transport'],
+  ['netflix', 'entertainment'],
+  ['spotify', 'entertainment'],
+  ['apple.com/bill', 'entertainment'],
+  ['amazon web services', 'business_fixed'],
+  ['figma', 'business_fixed'],
+  ['amzn', 'shopping'],
+  ['target', 'shopping'],
+  ['cvs', 'healthcare'],
+  ['delta air', 'travel'],
+  ['airbnb', 'travel'],
+  ['donation', 'charity'],
+].map(([pattern, categoryId], i) => ({
+  id: `demo-rule-${i}`,
+  pattern,
+  categoryId,
+  matchField: 'any',
+}));
 
 /**
  * Generates a realistic 12-month SimpleFIN-shaped demo dataset so the user
@@ -79,7 +121,10 @@ export function createDemoState(referenceDate: Date = new Date()): AppState {
     const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const timestamp = Math.floor(d.getTime() / 1000);
     const merchant = normalizeMerchant(description, payee);
-    const categoryId = matchCategory({ description, payee, merchant, amount }, DEFAULT_RULES);
+    const categoryId = matchCategory(
+      { accountId: account.id, description, payee, merchant, amount },
+      DEMO_RULES
+    );
 
     transactions.push({
       id: `demo_tx_${seq++}`,
@@ -242,7 +287,7 @@ export function createDemoState(referenceDate: Date = new Date()): AppState {
     transactions: postedTransactions,
     pendingTransactions,
     categories: DEFAULT_CATEGORIES,
-    rules: [],
+    rules: DEMO_RULES.map((r) => ({ ...r })),
     snapshots,
     taxConfig: {
       ...DEFAULT_TAX_CONFIG,

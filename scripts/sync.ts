@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   applyPropertyValuation,
   type KingCountyPropertyResult,
@@ -96,26 +95,6 @@ export function buildSimpleFinAccountsRequest(
   return { url: target.toString(), headers };
 }
 
-const __syncFilename = fileURLToPath(import.meta.url);
-const __syncDirname = path.dirname(__syncFilename);
-const DEFAULT_RULES_FILE = path.resolve(
-  __syncDirname,
-  '..',
-  'src',
-  'data',
-  'default-category-rules.json'
-);
-
-function loadDefaultKeywordRules(): Array<[string, string]> {
-  try {
-    const raw = fs.readFileSync(DEFAULT_RULES_FILE, 'utf-8');
-    const parsed = JSON.parse(raw) as Array<{ pattern: string; categoryId: string }>;
-    return parsed.map((r) => [r.pattern.toLowerCase(), r.categoryId]);
-  } catch {
-    return [];
-  }
-}
-
 export interface SimpleFinPayload {
   accounts: Array<{
     id: string;
@@ -200,6 +179,10 @@ export interface PersistedRule {
   pattern: string;
   categoryId: string;
   matchField: 'any' | 'merchant' | 'description';
+  accountId?: string;
+  amountSign?: 'inflow' | 'outflow';
+  amountMin?: number;
+  amountMax?: number;
 }
 
 export interface PersistedSnapshot {
@@ -634,8 +617,6 @@ const CANONICAL_MERCHANTS: Array<[RegExp, string]> = [
   [/airbnb/i, 'Airbnb'],
 ];
 
-const DEFAULT_KEYWORD_RULES: Array<[string, string]> = loadDefaultKeywordRules();
-
 function normalizeMerchantServer(description: string, payee?: string): string {
   const raw = (payee && payee.trim().length > 1 ? payee : description || '').trim();
   if (!raw) return 'Unknown Merchant';
@@ -660,7 +641,7 @@ function normalizeMerchantServer(description: string, payee?: string): string {
 }
 
 function matchCategoryServer(
-  tx: { description: string; payee: string; merchant: string; amount: number },
+  tx: { accountId?: string; description: string; payee: string; merchant: string; amount: number },
   userRules: PersistedRule[]
 ): string {
   const norm = (s: string) => s.toLowerCase().replace(/[\u2018\u2019]/g, "'");
@@ -668,25 +649,30 @@ function matchCategoryServer(
   const payee = norm(tx.payee);
   const merchant = norm(tx.merchant);
   const combined = `${desc} ${payee} ${merchant}`;
+  const absAmt = Math.abs(tx.amount);
 
   for (const rule of userRules) {
     const pat = rule.pattern.trim().toLowerCase();
-    if (!pat) continue;
-    if (rule.matchField === 'merchant' && merchant.includes(pat)) return rule.categoryId;
-    if (rule.matchField === 'description' && desc.includes(pat)) return rule.categoryId;
-    if (rule.matchField === 'any' && combined.includes(pat)) return rule.categoryId;
-  }
+    const hasAccount = Boolean(rule.accountId);
+    const hasSign = rule.amountSign === 'inflow' || rule.amountSign === 'outflow';
+    const hasMin = rule.amountMin !== undefined && Number.isFinite(rule.amountMin);
+    const hasMax = rule.amountMax !== undefined && Number.isFinite(rule.amountMax);
 
-  if (desc.trim() === 'payment' || merchant.trim() === 'payment') {
-    return 'transfer';
-  }
+    if (!pat && !hasAccount && !hasSign && !hasMin && !hasMax) continue;
 
-  if (tx.amount > 0 && combined.includes('stripe')) {
-    return 'other_income';
-  }
+    if (pat) {
+      if (rule.matchField === 'merchant' && !merchant.includes(pat)) continue;
+      if (rule.matchField === 'description' && !desc.includes(pat)) continue;
+      if (rule.matchField === 'any' && !combined.includes(pat)) continue;
+    }
 
-  for (const [kw, catId] of DEFAULT_KEYWORD_RULES) {
-    if (combined.includes(kw)) return catId;
+    if (hasAccount && tx.accountId !== rule.accountId) continue;
+    if (rule.amountSign === 'inflow' && !(tx.amount > 0)) continue;
+    if (rule.amountSign === 'outflow' && !(tx.amount < 0)) continue;
+    if (hasMin && absAmt + 1e-6 < rule.amountMin!) continue;
+    if (hasMax && absAmt - 1e-6 > rule.amountMax!) continue;
+
+    return rule.categoryId;
   }
 
   return tx.amount > 0 ? 'other_income' : 'uncategorized';
@@ -751,6 +737,8 @@ export function mergeSimpleFinPayloadOnServer(
       }
     : seedTransactionMaps(prev.transactions, prev.pendingTransactions, payloadAccountIds, false);
 
+  const effectiveRules = prev.rules || [];
+
   for (const sfAcc of payload.accounts) {
     for (const sfTx of sfAcc.transactions || []) {
       const id = `${sfAcc.id}:${sfTx.id}`;
@@ -763,7 +751,10 @@ export function mergeSimpleFinPayloadOnServer(
 
       const categoryId = existing?.manualCategory
         ? existing.categoryId
-        : matchCategoryServer({ description, payee, merchant, amount }, prev.rules || []);
+        : matchCategoryServer(
+            { accountId: sfAcc.id, description, payee, merchant, amount },
+            effectiveRules
+          );
 
       const tx: PersistedTransaction = {
         id,
@@ -931,7 +922,10 @@ export function mergeSimpleFinIntoSyncedState(
       const description = sfTx.description || sfTx.payee || 'Transaction';
       const payee = sfTx.payee || '';
       const merchant = normalizeMerchantServer(description, payee);
-      const categoryId = matchCategoryServer({ description, payee, merchant, amount }, userRules);
+      const categoryId = matchCategoryServer(
+        { accountId: sfAcc.id, description, payee, merchant, amount },
+        userRules
+      );
 
       const tx: PersistedTransaction = {
         id,

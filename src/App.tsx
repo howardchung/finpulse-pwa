@@ -386,7 +386,14 @@ export const App: React.FC = () => {
         nextRules = [...prev.rules];
         for (const merchant of merchants) {
           const lower = merchant.toLowerCase();
-          const existingIdx = nextRules.findIndex((r) => r.pattern.toLowerCase() === lower);
+          const existingIdx = nextRules.findIndex(
+            (r) =>
+              r.pattern.toLowerCase() === lower &&
+              !r.accountId &&
+              !r.amountSign &&
+              r.amountMin === undefined &&
+              r.amountMax === undefined
+          );
           if (existingIdx >= 0) {
             nextRules[existingIdx] = { ...nextRules[existingIdx], categoryId };
           } else {
@@ -430,7 +437,12 @@ export const App: React.FC = () => {
     const lower = merchant.toLowerCase();
     setState((prev) => {
       const existingRule = prev.rules.find(
-        (r) => r.pattern.toLowerCase() === lower
+        (r) =>
+          r.pattern.toLowerCase() === lower &&
+          !r.accountId &&
+          !r.amountSign &&
+          r.amountMin === undefined &&
+          r.amountMax === undefined
       );
       const nextRules = existingRule
         ? prev.rules.map((r) => (r.id === existingRule.id ? { ...r, categoryId } : r))
@@ -799,6 +811,13 @@ export const App: React.FC = () => {
     }));
   };
 
+  const handleUpdateRuleCategory = (ruleId: string, categoryId: string) => {
+    setState((prev) => ({
+      ...prev,
+      rules: prev.rules.map((r) => (r.id === ruleId ? { ...r, categoryId } : r)),
+    }));
+  };
+
   const handleDeleteRule = (ruleId: string) => {
     setState((prev) => ({
       ...prev,
@@ -1003,6 +1022,7 @@ export const App: React.FC = () => {
               onUpdateCategoryBudget={handleUpdateCategoryBudget}
               onDeleteCategory={handleDeleteCategory}
               onAddRule={handleAddRule}
+              onUpdateRuleCategory={handleUpdateRuleCategory}
               onDeleteRule={handleDeleteRule}
               onRerunAutoCategorize={handleRerunAutoCategorize}
             />

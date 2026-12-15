@@ -1,5 +1,4 @@
 import type { Category, CategoryRule, Transaction } from '../types';
-import rawDefaultRules from '../data/default-category-rules.json';
 
 export const DEFAULT_CATEGORIES: Category[] = [
   // Income
@@ -58,15 +57,6 @@ export function syncDefaultCategories(categories: Category[]): Category[] {
   });
   return changed ? next : categories;
 }
-
-export const DEFAULT_RULES: CategoryRule[] = (
-  rawDefaultRules as Array<{ pattern: string; categoryId: string }>
-).map((r, i) => ({
-  id: `default-${i}`,
-  pattern: r.pattern,
-  categoryId: r.categoryId,
-  matchField: 'any',
-}));
 
 const PREFIX_PATTERNS = [
   /^(pos\s+debit|ach\s+debit|ach\s+credit|debit\s+card\s+purchase|checkcard|purchase\s+authorized\s+on\s+\d+\/\d+)\s+/i,
@@ -135,10 +125,10 @@ export function normalizeMerchant(description: string, payee?: string): string {
 }
 
 /**
- * Matches a transaction against user-defined rules (highest priority) and default rules.
+ * Matches a transaction against the user's categorization rules in order.
  */
 export function matchCategory(
-  tx: Pick<Transaction, 'description' | 'payee' | 'merchant' | 'amount'>,
+  tx: Pick<Transaction, 'description' | 'payee' | 'merchant' | 'amount'> & { accountId?: string },
   rules: CategoryRule[]
 ): string {
   const norm = (s: string) => s.toLowerCase().replace(/[\u2018\u2019]/g, "'");
@@ -146,32 +136,33 @@ export function matchCategory(
   const payee = norm(tx.payee || '');
   const merchant = norm(tx.merchant || '');
   const combined = `${desc} ${payee} ${merchant}`;
+  const absAmt = Math.abs(tx.amount);
 
   const matchesRule = (rule: CategoryRule): boolean => {
     const pat = rule.pattern.trim().toLowerCase();
-    if (!pat) return false;
-    if (rule.matchField === 'merchant') return merchant.includes(pat);
-    if (rule.matchField === 'description') return desc.includes(pat);
-    return combined.includes(pat);
+    const hasAccount = Boolean(rule.accountId);
+    const hasSign = rule.amountSign === 'inflow' || rule.amountSign === 'outflow';
+    const hasMin = rule.amountMin !== undefined && Number.isFinite(rule.amountMin);
+    const hasMax = rule.amountMax !== undefined && Number.isFinite(rule.amountMax);
+
+    if (!pat && !hasAccount && !hasSign && !hasMin && !hasMax) return false;
+
+    if (pat) {
+      if (rule.matchField === 'merchant' && !merchant.includes(pat)) return false;
+      else if (rule.matchField === 'description' && !desc.includes(pat)) return false;
+      else if (rule.matchField === 'any' && !combined.includes(pat)) return false;
+    }
+
+    if (hasAccount && tx.accountId !== rule.accountId) return false;
+    if (rule.amountSign === 'inflow' && !(tx.amount > 0)) return false;
+    if (rule.amountSign === 'outflow' && !(tx.amount < 0)) return false;
+    if (hasMin && absAmt + 1e-6 < rule.amountMin!) return false;
+    if (hasMax && absAmt - 1e-6 > rule.amountMax!) return false;
+
+    return true;
   };
 
-  // User rules take priority over the hardcoded specials below, matching the
-  // server-side matcher (matchCategoryServer in scripts/sync.ts).
   for (const rule of rules) {
-    if (matchesRule(rule)) return rule.categoryId;
-  }
-
-  // Exact "Payment" credit card / loan payment descriptions are transfers, not income
-  if (desc.trim() === 'payment' || merchant.trim() === 'payment') {
-    return 'transfer';
-  }
-
-  // Positive inflows from Stripe are Other Income (even if description contains "transfer")
-  if (tx.amount > 0 && combined.includes('stripe')) {
-    return 'other_income';
-  }
-
-  for (const rule of DEFAULT_RULES) {
     if (matchesRule(rule)) return rule.categoryId;
   }
 
