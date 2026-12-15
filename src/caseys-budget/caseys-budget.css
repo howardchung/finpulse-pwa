@@ -2021,6 +2021,91 @@ input {
   z-index: 1;
 }
 
+.reward-scorecard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.reward-scorecard-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.reward-scorecard-count {
+  color: var(--forest);
+  font-variant-numeric: tabular-nums;
+}
+
+.reward-scorecard-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.reward-goal-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+  padding: 4px 0;
+}
+
+.reward-goal-met {
+  color: var(--text);
+}
+
+.reward-goal-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.reward-goal-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: var(--text-faint);
+}
+
+.reward-goal-met .reward-goal-icon {
+  color: var(--forest);
+}
+
+.reward-goal-label {
+  font-weight: 500;
+}
+
+.reward-goal-met .reward-goal-label {
+  font-weight: 600;
+}
+
+.reward-goal-detail {
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.reward-goal-met .reward-goal-detail {
+  color: var(--forest);
+  font-weight: 600;
+}
+
 .reward-list-wrap {
   display: flex;
   flex-direction: column;

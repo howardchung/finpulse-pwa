@@ -34,6 +34,7 @@ import {
 } from './lib/sheet';
 import { getPersonalCheckingReserve, getPersonalOutflowBreakdown } from './lib/bills';
 import {
+  aggregateSpending,
   buildOwnerFinanceDataFromAppState,
   extractAccountBalances,
   FINPULSE_BRANCH,
@@ -42,6 +43,7 @@ import {
   TARGET_OWNER,
 } from './lib/ownerApi';
 import {
+  evaluateHabitScorecard,
   fetchWishlistData,
   loadCachedWishlistData,
   type WishlistData,
@@ -146,6 +148,30 @@ export const CaseysBudgetView: React.FC<CaseysBudgetViewProps> = ({
   const liveBalances = useMemo(
     () => (ownerData ? extractAccountBalances(ownerData.accounts) : null),
     [ownerData]
+  );
+
+  const currentYearMonth = `${currentYear}-${String(currentMonthIndex + 1).padStart(2, '0')}`;
+
+  const currentMonthSpending = useMemo(() => {
+    if (!ownerData || !data) return null;
+    const monthTxs = ownerData.transactions.filter(
+      (tx) => tx.date && tx.date.slice(0, 7) === currentYearMonth
+    );
+    return aggregateSpending(monthTxs, data.items, currentYearMonth);
+  }, [ownerData, data, currentYearMonth]);
+
+  const habitScorecard = useMemo(
+    () =>
+      evaluateHabitScorecard({
+        hasBankData,
+        businessChecking: liveBalances?.businessChecking ?? null,
+        businessTarget: data?.targetEndOfMonthBalance ?? 0,
+        personalChecking: liveBalances?.personalChecking ?? null,
+        personalReserveTarget: personalReserve?.scheduledTotal ?? null,
+        creditCardDebt: liveBalances?.creditCardDebt ?? null,
+        monthlySpending: currentMonthSpending,
+      }),
+    [hasBankData, liveBalances, data, personalReserve, currentMonthSpending]
   );
 
   const syncAll = useCallback(
@@ -693,8 +719,7 @@ export const CaseysBudgetView: React.FC<CaseysBudgetViewProps> = ({
 
               <MonthlyRewardCard
                 items={wishlistData?.items ?? []}
-                baseTarget={data.targetEndOfMonthBalance}
-                currentBalance={liveBalances?.businessChecking ?? null}
+                scorecard={habitScorecard}
                 loading={wishlistLoading}
                 error={wishlistError}
               />
