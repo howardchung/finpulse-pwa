@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Account, PropertyValuation, Transaction } from '../types';
-import { DEFAULT_CATEGORIES, matchCategory, normalizeMerchant } from '../lib/categories';
+import { DEFAULT_CATEGORIES, matchCategory, migrateCategoryNames, normalizeMerchant } from '../lib/categories';
 import {
   aggregateByCategory,
   aggregateByMerchant,
@@ -502,7 +502,7 @@ describe('Federal Tax Estimator', () => {
     expect(est.balanceDue).toBeCloseTo(3170, 2);
   });
 
-  it('counts both Business (Fixed) and Business (Non-Fixed) toward business deductions', () => {
+  it('counts both Business and Business Goods toward business deductions', () => {
     const txs = [
       {
         id: 'biz-inc',
@@ -561,6 +561,21 @@ describe('Federal Tax Estimator', () => {
     );
     expect(est.businessExpenses).toBe(2850);
     expect(est.selfEmploymentNet).toBe(17150);
+  });
+
+  it('migrates legacy Business (Fixed) and Business (Non-Fixed) names without clobbering custom names', () => {
+    const migrated = migrateCategoryNames([
+      { id: 'business_fixed', name: 'Business (Fixed)', kind: 'expense', color: '#0f766e', taxTag: 'business_expense' },
+      { id: 'business_nonfixed', name: 'Business (Non-Fixed)', kind: 'expense', color: '#0891b2', taxTag: 'business_expense' },
+      { id: 'groceries', name: 'Groceries', kind: 'expense', color: '#f59e0b' },
+    ]);
+    expect(migrated.find((c) => c.id === 'business_fixed')?.name).toBe('Business');
+    expect(migrated.find((c) => c.id === 'business_nonfixed')?.name).toBe('Business Goods');
+
+    const custom = [
+      { id: 'business_fixed', name: 'Practice Overhead', kind: 'expense' as const, color: '#0f766e' },
+    ];
+    expect(migrateCategoryNames(custom)).toBe(custom);
   });
 
   it('categorizes IRS payments as transfers (no Taxes category)', () => {

@@ -18,14 +18,36 @@ export const DEFAULT_CATEGORIES: Category[] = [
   { id: 'shopping', name: 'Shopping', kind: 'expense', color: '#e11d48', monthlyBudget: 450 },
   { id: 'entertainment', name: 'Entertainment', kind: 'expense', color: '#d946ef', monthlyBudget: 200 },
   { id: 'travel', name: 'Travel', kind: 'expense', color: '#0ea5e9', monthlyBudget: 350 },
-  { id: 'business_fixed', name: 'Business (Fixed)', kind: 'expense', color: '#0f766e', taxTag: 'business_expense' },
-  { id: 'business_nonfixed', name: 'Business (Non-Fixed)', kind: 'expense', color: '#0891b2', taxTag: 'business_expense' },
+  { id: 'business_fixed', name: 'Business', kind: 'expense', color: '#0f766e', taxTag: 'business_expense' },
+  { id: 'business_nonfixed', name: 'Business Goods', kind: 'expense', color: '#0891b2', taxTag: 'business_expense' },
   { id: 'charity', name: 'Charity & Giving', kind: 'expense', color: '#84cc16', taxTag: 'charity' },
   { id: 'uncategorized', name: 'Uncategorized', kind: 'expense', color: '#94a3b8' },
 
   // Transfers (excluded from income/spend totals)
   { id: 'transfer', name: 'Transfers & Payments', kind: 'transfer', color: '#475569' },
 ];
+
+const LEGACY_CATEGORY_RENAMES: Record<string, Record<string, string>> = {
+  business_fixed: { 'Business (Fixed)': 'Business' },
+  business_nonfixed: { 'Business (Non-Fixed)': 'Business Goods' },
+};
+
+/**
+ * Updates persisted default category names when built-in categories are renamed,
+ * without overwriting custom names chosen by the user.
+ */
+export function migrateCategoryNames(categories: Category[]): Category[] {
+  let changed = false;
+  const next = categories.map((cat) => {
+    const renamed = LEGACY_CATEGORY_RENAMES[cat.id]?.[cat.name];
+    if (renamed) {
+      changed = true;
+      return { ...cat, name: renamed };
+    }
+    return cat;
+  });
+  return changed ? next : categories;
+}
 
 export const DEFAULT_RULES: CategoryRule[] = (
   rawDefaultRules as Array<{ pattern: string; categoryId: string }>

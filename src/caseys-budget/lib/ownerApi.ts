@@ -269,6 +269,7 @@ export interface AccountBalances {
   personalCheckingAvailable: number | null;
   personalCheckingName: string | null;
   personalSavings: number;
+  creditCardDebt: number | null;
 }
 
 export function extractAccountBalances(accounts: OwnerAccount[]): AccountBalances {
@@ -282,11 +283,17 @@ export function extractAccountBalances(accounts: OwnerAccount[]): AccountBalance
   let personalCheckingName: string | null = null;
   let personalSavings = 0;
 
+  let creditCardDebt: number | null = null;
+
   for (const acc of accounts) {
     const nameLower = acc.name.toLowerCase();
     const typeLower = acc.type.toLowerCase();
 
-    if (typeLower === 'credit') continue;
+    if (typeLower === 'credit') {
+      const owed = acc.balance < 0 ? Math.abs(acc.balance) : 0;
+      creditCardDebt = (creditCardDebt ?? 0) + owed;
+      continue;
+    }
     if (nameLower.includes('ret') || nameLower.includes('401k') || nameLower.includes('ira')) {
       continue;
     }
@@ -326,6 +333,7 @@ export function extractAccountBalances(accounts: OwnerAccount[]): AccountBalance
     personalCheckingAvailable,
     personalCheckingName,
     personalSavings,
+    creditCardDebt,
   };
 }
 
@@ -381,8 +389,9 @@ function isTaxesBudgetItem(item: BudgetItem): boolean {
 
 // Map FinPulse categoryId -> Budget sheet Column M (Category) names (lowercased, supporting legacy aliases)
 const CATEGORY_TO_BUDGET_KEYS: Record<string, string[]> = {
-  business_fixed: ['business (fixed)', 'business fixed', 'business_fixed'],
+  business_fixed: ['business', 'business (fixed)', 'business fixed', 'business_fixed'],
   business_nonfixed: [
+    'business goods',
     'business (non-fixed)',
     'business non-fixed',
     'business nonfixed',
@@ -399,8 +408,8 @@ const CATEGORY_TO_BUDGET_KEYS: Record<string, string[]> = {
 };
 
 const CANONICAL_CATEGORY_NAMES: Record<string, string> = {
-  business_fixed: 'Business (Fixed)',
-  business_nonfixed: 'Business (Non-Fixed)',
+  business_fixed: 'Business',
+  business_nonfixed: 'Business Goods',
   dining: 'Dining & Drinks',
   groceries: 'Groceries',
   shopping: 'Shopping',
@@ -455,18 +464,25 @@ export function aggregateSpending(
   // Build monthly targets and grouped line items by Column M (Category) on the Budget sheet
   const budgetMonthlyTargets = new Map<string, number>();
   const budgetItemsByKey = new Map<string, BudgetItem[]>();
+  const hasExplicitBusinessGoods = budgetItems.some((item) => {
+    const type = item.type.trim().toLowerCase();
+    if (type === 'income' || isTaxesBudgetItem(item)) return false;
+    const key = item.rocketCategory.trim().toLowerCase();
+    return CATEGORY_TO_BUDGET_KEYS.business_nonfixed.includes(key);
+  });
   for (const item of budgetItems) {
     const type = item.type.trim().toLowerCase();
     if (type === 'income') continue;
     if (isTaxesBudgetItem(item)) continue;
     let catKey = item.rocketCategory.trim().toLowerCase();
-    // When the sheet still uses the single "Business" category, partition items
-    // into fixed (scheduled/recurring) vs non-fixed (ongoing/discretionary) so
-    // targets align with business_fixed and business_nonfixed without double-counting.
-    if (catKey === 'business') {
+    // When the sheet still uses a single "Business" category without explicit
+    // "Business Goods" entries, partition items into Business (scheduled/recurring)
+    // vs Business Goods (ongoing/discretionary) so targets align with business_fixed
+    // and business_nonfixed without double-counting.
+    if (catKey === 'business' && !hasExplicitBusinessGoods) {
       const cadence = item.cadence.trim().toLowerCase();
       const isNonFixed = !item.recurring && (cadence === 'ongoing' || item.discretionary);
-      catKey = isNonFixed ? 'business (non-fixed)' : 'business (fixed)';
+      catKey = isNonFixed ? 'business goods' : 'business';
     }
     if (catKey) {
       budgetMonthlyTargets.set(catKey, (budgetMonthlyTargets.get(catKey) ?? 0) + item.monthly);

@@ -10,7 +10,7 @@ import type {
   Transaction,
   UserState,
 } from '../types';
-import { DEFAULT_CATEGORIES, matchCategory } from './categories';
+import { DEFAULT_CATEGORIES, matchCategory, migrateCategoryNames } from './categories';
 import { DEFAULT_TAX_CONFIG } from './tax';
 import { applyPropertyValuation } from './property';
 import { applyTransactionSplits, extractTransactionSplits } from './splits';
@@ -474,7 +474,7 @@ export function composeAppState(
   const rules = Array.isArray(user.rules) ? user.rules : [];
   const categories =
     Array.isArray(user.categories) && user.categories.length > 0
-      ? user.categories
+      ? migrateCategoryNames(user.categories)
       : DEFAULT_CATEGORIES;
 
   // Overlay user account types & owners onto synced accounts, then append

@@ -1,5 +1,6 @@
 import type { AppState, SyncedState, UserState } from '../types';
 import { createDemoState } from './demoData';
+import { migrateCategoryNames } from './categories';
 import { buildNetWorthSeries, computeMonthlyCashFlow } from './analytics';
 import {
   isGitHubConfigured,
@@ -36,6 +37,7 @@ export function loadAppState(): AppState {
     if (!parsed || !Array.isArray(parsed.accounts) || !Array.isArray(parsed.categories)) {
       return createDemoState();
     }
+    parsed.categories = migrateCategoryNames(parsed.categories);
     // Migrate any pending entries still intermixed in `transactions` (states
     // saved before the split) into the separate pending list.
     const split = splitPendingTransactions(
