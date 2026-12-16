@@ -16,6 +16,7 @@ import type { AppState, TransactionSplit } from '../types';
 import {
   aggregateByCategory,
   aggregateByMerchant,
+  computeTotalBudgetForTimeframe,
   filterTransactionsByTimeframe,
   getMonthsForTimeframe,
   type TimeframeKey,
@@ -88,6 +89,13 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
     [timeframe, filteredTxs]
   );
 
+  const totalBudget = useMemo(
+    () => computeTotalBudgetForTimeframe(state.categories, budgetMonths),
+    [state.categories, budgetMonths]
+  );
+
+  const totalBudgetPct = totalBudget > 0 ? (grandTotal / totalBudget) * 100 : null;
+
   const sortedDrilldownTxs = useMemo(() => {
     return [...drilldownTxs].sort((a, b) => {
       switch (drilldownSort) {
@@ -115,9 +123,35 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
               Spending Aggregation — {groupBy === 'category' ? 'By Category' : 'By Merchant'}
             </h3>
             <p className="card-subtitle num">
-              Total: <strong>{formatCurrency(grandTotal)}</strong> across{' '}
+              Total: <strong>{formatCurrency(grandTotal)}</strong>
+              {totalBudget > 0 && totalBudgetPct !== null ? (
+                <>
+                  {' '}
+                  of <strong>{formatCurrency(totalBudget, true)}</strong> budget
+                  {budgetMonths > 1 ? ` (${budgetMonths} mo)` : ''}{' '}
+                  <span className={totalBudgetPct > 100 ? 'text-rose' : undefined}>
+                    ({Math.round(totalBudgetPct)}%)
+                  </span>{' '}
+                  · across{' '}
+                </>
+              ) : (
+                ' across '
+              )}
               {groupBy === 'category' ? `${categoryRows.length} categories` : `${merchantRows.length} merchants`}
             </p>
+            {totalBudget > 0 && totalBudgetPct !== null && (
+              <div style={{ marginTop: 6, maxWidth: 260 }}>
+                <div className="progress-track">
+                  <div
+                    className="progress-fill"
+                    style={{
+                      width: `${Math.max(0, Math.min(100, totalBudgetPct))}%`,
+                      background: totalBudgetPct > 100 ? '#ef4444' : 'var(--primary)',
+                    }}
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
