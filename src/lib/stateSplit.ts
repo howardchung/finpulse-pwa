@@ -13,7 +13,7 @@ import type {
 import { DEFAULT_CATEGORIES, matchCategory, syncDefaultCategories } from './categories';
 import { DEFAULT_TAX_CONFIG } from './tax';
 import { applyPropertyValuation } from './property';
-import { applyTransactionSplits, extractTransactionSplits } from './splits';
+import { applyTransactionSplits, extractTransactionSplits, isTransactionSplit } from './splits';
 
 /**
  * The default user: always present, always first (hence the fallback owner
@@ -214,6 +214,59 @@ export function replayCategorization(
     delete next.manualCategory;
     return next;
   });
+}
+
+export interface RerunAutoCategorizationResult {
+  transactions: Transaction[];
+  pendingTransactions: Transaction[];
+  categoryOverrides: Record<string, string>;
+  updatedCount: number;
+}
+
+/**
+ * Replays rules + manual overrides over posted and pending transactions (the
+ * "Run Rules Now" action) and reports how many transactions were edited.
+ *
+ * A transaction counts as edited only when its (visible) category changes:
+ * manual overrides are preserved so they never count, and split transactions
+ * never count because replay never alters their split parts — only the hidden
+ * parent `categoryId` behind the splits moves. The count is computed
+ * synchronously from the input snapshot here; callers must not derive it from
+ * a React state updater, which runs after the handler returns (and may run
+ * twice in StrictMode dev), making any counter mutated inside it unreliable.
+ */
+export function rerunAutoCategorization(
+  state: Pick<
+    AppState,
+    'transactions' | 'pendingTransactions' | 'rules' | 'categoryOverrides' | 'transactionSplits'
+  >
+): RerunAutoCategorizationResult {
+  const overrides = extractCategoryOverrides(state);
+  const splitIds = new Set(Object.keys(extractTransactionSplits(state)));
+  // replayCategorization maps 1:1 over its input, so before/after align by index.
+  const countChanges = (before: Transaction[], after: Transaction[]): number => {
+    let count = 0;
+    for (let i = 0; i < before.length; i++) {
+      const prev = before[i];
+      const next = after[i];
+      if (!next || splitIds.has(prev.id) || isTransactionSplit(prev) || isTransactionSplit(next)) {
+        continue;
+      }
+      if (next.categoryId !== prev.categoryId) count++;
+    }
+    return count;
+  };
+
+  const prevTransactions = state.transactions || [];
+  const prevPending = state.pendingTransactions || [];
+  const transactions = replayCategorization(prevTransactions, state.rules || [], overrides);
+  const pendingTransactions = replayCategorization(prevPending, state.rules || [], overrides);
+  return {
+    transactions,
+    pendingTransactions,
+    categoryOverrides: overrides,
+    updatedCount: countChanges(prevTransactions, transactions) + countChanges(prevPending, pendingTransactions),
+  };
 }
 
 export function createDefaultUserState(): UserState {

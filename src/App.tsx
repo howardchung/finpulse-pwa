@@ -29,7 +29,7 @@ import {
 } from './lib/storage';
 import { createDemoState } from './lib/demoData';
 import { hydrateGitHubConfigFromLocation } from './lib/githubClient';
-import { DEFAULT_OWNER, extractCategoryOverrides, normalizeOwners, replayCategorization, applyOwnerCategoryBudgets, getOwnerTaxConfig, getOwnerProjectionConfig, resolveDefaultOwnerName, resolveSyncedOwners, slugifyOwner } from './lib/stateSplit';
+import { DEFAULT_OWNER, extractCategoryOverrides, normalizeOwners, replayCategorization, rerunAutoCategorization, applyOwnerCategoryBudgets, getOwnerTaxConfig, getOwnerProjectionConfig, resolveDefaultOwnerName, resolveSyncedOwners, slugifyOwner } from './lib/stateSplit';
 import { applyTransactionSplits, extractTransactionSplits } from './lib/splits';
 import type { NetWorthProjectionConfig } from './lib/projection';
 import { formatRelativeTime } from './lib/format';
@@ -814,30 +814,24 @@ export const App: React.FC = () => {
   };
 
   const handleRerunAutoCategorize = () => {
-    let updated = 0;
+    // Compute the result (and its count) synchronously from the current
+    // state. Counting inside the setState updater does not work: React runs
+    // updaters only after this handler returns (batched), so the returned
+    // value always read 0 — and in StrictMode dev the updater may run twice,
+    // double-counting. See rerunAutoCategorization.
+    const next = rerunAutoCategorization(state);
     setState((prev) => {
-      const overrides = extractCategoryOverrides(prev);
-      const nextTxs = replayCategorization(prev.transactions, prev.rules, overrides);
-      for (let i = 0; i < prev.transactions.length; i++) {
-        if (nextTxs[i].categoryId !== prev.transactions[i].categoryId) {
-          updated++;
-        }
-      }
-      const prevPending = prev.pendingTransactions || [];
-      const nextPending = replayCategorization(prevPending, prev.rules, overrides);
-      for (let i = 0; i < prevPending.length; i++) {
-        if (nextPending[i].categoryId !== prevPending[i].categoryId) {
-          updated++;
-        }
-      }
+      // Normally prev is the state we just computed from; if a queued update
+      // landed in between, recompute against it rather than discarding it.
+      const result = prev === state ? next : rerunAutoCategorization(prev);
       return {
         ...prev,
-        categoryOverrides: overrides,
-        transactions: nextTxs,
-        pendingTransactions: nextPending,
+        categoryOverrides: result.categoryOverrides,
+        transactions: result.transactions,
+        pendingTransactions: result.pendingTransactions,
       };
     });
-    return updated;
+    return next.updatedCount;
   };
 
   const currentNav = NAV_ITEMS.find((n) => n.key === tab) || NAV_ITEMS[0];

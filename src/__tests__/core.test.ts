@@ -52,6 +52,7 @@ import {
   mergeSyncedStates,
   normalizeOwners,
   replayCategorization,
+  rerunAutoCategorization,
   resolveDefaultOwnerName,
   resolveSyncedOwners,
   slugifyOwner,
@@ -1260,6 +1261,80 @@ describe('Split (per-owner synced files + user.json)', () => {
     const replayed = replayCategorization([tx], [], {});
     expect(replayed[0].manualCategory).toBeUndefined();
     expect(replayed[0].categoryId).toBe(matchCategory(tx, []));
+  });
+
+  it('rerunAutoCategorization counts only transactions whose category actually changes', () => {
+    const rules = [
+      { id: 'r_starbucks', pattern: 'starbucks', categoryId: 'dining', matchField: 'any' as const },
+    ];
+    const transactions = [
+      // Rule matches and category changes -> counted.
+      makeTx('t_changed', -6, 'uncategorized', 'STARBUCKS'),
+      // Rule matches but category already correct -> not counted.
+      makeTx('t_already', -6, 'dining', 'STARBUCKS'),
+      // No rule matches and fallback keeps the same category -> not counted.
+      makeTx('t_nomatch', -10, 'uncategorized', 'Some Merchant'),
+      // Manual override wins over the rule -> not counted, override preserved.
+      { ...makeTx('t_manual', -6, 'groceries', 'STARBUCKS'), manualCategory: true },
+    ];
+    const pendingTransactions = [
+      { ...makeTx('t_pending', -6, 'uncategorized', 'STARBUCKS'), pending: true },
+    ];
+
+    const result = rerunAutoCategorization({
+      transactions,
+      pendingTransactions,
+      rules,
+      categoryOverrides: {},
+      transactionSplits: {},
+    });
+
+    expect(result.updatedCount).toBe(2);
+    expect(result.transactions[0].categoryId).toBe('dining');
+    expect(result.transactions[1].categoryId).toBe('dining');
+    expect(result.transactions[2].categoryId).toBe('uncategorized');
+    expect(result.transactions[3].categoryId).toBe('groceries');
+    expect(result.transactions[3].manualCategory).toBe(true);
+    expect(result.categoryOverrides).toEqual({ t_manual: 'groceries' });
+    expect(result.pendingTransactions[0].categoryId).toBe('dining');
+
+    // Re-running with no rule changes edits nothing (idempotent), so a second
+    // click must report 0 rather than recounting the first run's edits.
+    const second = rerunAutoCategorization({
+      transactions: result.transactions,
+      pendingTransactions: result.pendingTransactions,
+      rules,
+      categoryOverrides: result.categoryOverrides,
+      transactionSplits: {},
+    });
+    expect(second.updatedCount).toBe(0);
+  });
+
+  it("rerunAutoCategorization does not count a split transaction's parent-only category change", () => {
+    const rules = [
+      { id: 'r_starbucks', pattern: 'starbucks', categoryId: 'dining', matchField: 'any' as const },
+    ];
+    const splits = [
+      { id: 'split_1', amount: -12, categoryId: 'dining' },
+      { id: 'split_2', amount: -8, categoryId: 'shopping' },
+    ];
+    const splitTx = {
+      ...makeTx('t_split', -20, 'uncategorized', 'STARBUCKS'),
+      splits,
+    };
+
+    const result = rerunAutoCategorization({
+      transactions: [splitTx],
+      pendingTransactions: [],
+      rules,
+      categoryOverrides: {},
+      transactionSplits: {},
+    });
+
+    // The visible split categories are untouched by rules, so nothing was
+    // edited even though replay moves the hidden parent categoryId.
+    expect(result.updatedCount).toBe(0);
+    expect(result.transactions[0].splits).toEqual(splits);
   });
 
   it('mergeSimpleFinIntoSyncedState keeps synced state clean while including manual accounts in net worth snapshot', () => {
