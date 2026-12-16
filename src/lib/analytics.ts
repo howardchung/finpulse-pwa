@@ -122,6 +122,29 @@ export function getMonthsForTimeframe(
   }
 }
 
+/**
+ * Sums the monthly budgets of all expense categories with a positive finite
+ * `monthlyBudget`, scaled by the number of months in the timeframe.
+ */
+export function computeTotalBudgetForTimeframe(
+  categories: Category[],
+  months: number
+): number {
+  if (!Number.isFinite(months) || months <= 0) return 0;
+  const monthlyTotal = categories.reduce((sum, cat) => {
+    if (
+      cat.kind === 'expense' &&
+      typeof cat.monthlyBudget === 'number' &&
+      Number.isFinite(cat.monthlyBudget) &&
+      cat.monthlyBudget > 0
+    ) {
+      return sum + cat.monthlyBudget;
+    }
+    return sum;
+  }, 0);
+  return Math.round(monthlyTotal * months * 100) / 100;
+}
+
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 export function formatMonthLabel(ym: string): string {

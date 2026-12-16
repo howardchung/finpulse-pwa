@@ -13,6 +13,7 @@ import {
   computeCurrentNetWorth,
   computeInvestmentYtdPerformance,
   computeMonthlyCashFlow,
+  computeTotalBudgetForTimeframe,
   getMonthsForTimeframe,
   summarizeCashFlow,
 } from '../lib/analytics';
@@ -393,6 +394,25 @@ describe('Analytics & Net Worth', () => {
         refMay
       )
     ).toBe(15);
+  });
+
+  it('computes total expense budget scaled by timeframe months', () => {
+    const categories = [
+      { id: 'housing', name: 'Housing', kind: 'expense' as const, color: '#6366f1', monthlyBudget: 2000 },
+      { id: 'dining', name: 'Dining', kind: 'expense' as const, color: '#f97316', monthlyBudget: 350.5 },
+      { id: 'uncategorized', name: 'Uncategorized', kind: 'expense' as const, color: '#94a3b8' },
+      { id: 'zero', name: 'Zero', kind: 'expense' as const, color: '#000', monthlyBudget: 0 },
+      { id: 'neg', name: 'Neg', kind: 'expense' as const, color: '#000', monthlyBudget: -100 },
+      { id: 'salary', name: 'Salary', kind: 'income' as const, color: '#10b981', monthlyBudget: 5000 },
+      { id: 'transfer', name: 'Transfer', kind: 'transfer' as const, color: '#475569', monthlyBudget: 1000 },
+    ];
+
+    expect(computeTotalBudgetForTimeframe(categories, 1)).toBe(2350.5);
+    expect(computeTotalBudgetForTimeframe(categories, 3)).toBe(7051.5);
+    expect(computeTotalBudgetForTimeframe(categories, 12)).toBe(28206);
+    expect(computeTotalBudgetForTimeframe(categories, 0)).toBe(0);
+    expect(computeTotalBudgetForTimeframe(categories, -2)).toBe(0);
+    expect(computeTotalBudgetForTimeframe([], 6)).toBe(0);
   });
 
   it('nets refunds in cash flow regardless of transaction order', () => {
