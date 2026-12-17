@@ -2,9 +2,9 @@ name: Daily SimpleFIN, Property & S&P 500 Refresh
 
 on:
   schedule:
-    # Runs daily at 08:17 UTC (12:17am/1:17am Pacific), offset from the top of
+    # Runs daily at 22:17 UTC (2:17pm PST / 3:17pm PDT), offset from the top of
     # the hour to avoid GitHub Actions' peak scheduling congestion.
-    - cron: '17 8 * * *'
+    - cron: '17 22 * * *'
   workflow_dispatch:
 
 permissions:
