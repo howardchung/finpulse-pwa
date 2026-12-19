@@ -118,11 +118,11 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
     <>
       <div className="card">
         <div className="card-header">
-          <div>
+          <div style={{ flex: '1 1 320px', minWidth: 0 }}>
             <h3 className="card-title">
               Spending Aggregation — {groupBy === 'category' ? 'By Category' : 'By Merchant'}
             </h3>
-            <p className="card-subtitle num">
+            <p className="card-subtitle num" style={{ fontSize: 14 }}>
               Total: <strong>{formatCurrency(grandTotal)}</strong>
               {totalBudget > 0 && totalBudgetPct !== null ? (
                 <>
@@ -140,7 +140,7 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
               {groupBy === 'category' ? `${categoryRows.length} categories` : `${merchantRows.length} merchants`}
             </p>
             {totalBudget > 0 && totalBudgetPct !== null && (
-              <div style={{ marginTop: 6, maxWidth: 260 }}>
+              <div style={{ marginTop: 8, maxWidth: 460 }}>
                 <div className="progress-track">
                   <div
                     className="progress-fill"
@@ -292,8 +292,8 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
                               {row.name}
                             </div>
                             {budgetPct !== null && scaledBudget !== null && (
-                              <div style={{ marginTop: 4, maxWidth: 180 }}>
-                                <div className="progress-track" style={{ maxWidth: 140 }}>
+                              <div style={{ marginTop: 6, width: '100%' }}>
+                                <div className="progress-track" style={{ width: '100%' }}>
                                   <div
                                     className="progress-fill"
                                     style={{
@@ -302,7 +302,15 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
                                     }}
                                   />
                                 </div>
-                                <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+                                <span
+                                  className="num"
+                                  style={{
+                                    display: 'inline-block',
+                                    marginTop: 4,
+                                    fontSize: 13,
+                                    color: 'var(--text-muted)',
+                                  }}
+                                >
                                   {Math.round(budgetPct)}% of {formatCurrency(scaledBudget, true)} budget
                                   {budgetMonths > 1 ? ` (${budgetMonths} mo)` : ''}
                                 </span>
