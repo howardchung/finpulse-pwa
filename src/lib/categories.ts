@@ -168,3 +168,17 @@ export function matchCategory(
 
   return tx.amount > 0 ? 'other_income' : 'uncategorized';
 }
+
+/**
+ * Returns true when a transaction represents a transfer/payment (category kind === 'transfer').
+ * Split transactions are treated as transfers only when every split portion is a transfer.
+ */
+export function isTransferTransaction(
+  tx: Pick<Transaction, 'categoryId' | 'splits'>,
+  catMap: ReadonlyMap<string, Pick<Category, 'kind'>>
+): boolean {
+  if (Array.isArray(tx.splits) && tx.splits.length >= 2) {
+    return tx.splits.every((s) => catMap.get(s.categoryId)?.kind === 'transfer');
+  }
+  return catMap.get(tx.categoryId)?.kind === 'transfer';
+}

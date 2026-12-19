@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Account, PropertyValuation, Transaction } from '../types';
 import {
   DEFAULT_CATEGORIES,
+  isTransferTransaction,
   matchCategory,
   normalizeMerchant,
   syncDefaultCategories,
@@ -296,6 +297,38 @@ describe('Merchant normalization & categorization', () => {
     expect(synced.transactions.find((t) => t.id === 'acc_biz:t1')?.categoryId).toBe('business_fixed');
     expect(synced.transactions.find((t) => t.id === 'acc_chk:t2')?.categoryId).toBe('housing');
     expect(synced.transactions.find((t) => t.id === 'acc_chk:t3')?.categoryId).toBe('freelance');
+  });
+
+  it('identifies transfer transactions including custom transfer categories and splits', () => {
+    const catMap = new Map([
+      ...DEFAULT_CATEGORIES.map((c) => [c.id, c] as const),
+      ['cc_payment', { id: 'cc_payment', name: 'CC Payment', kind: 'transfer' as const, color: '#475569' }],
+    ]);
+
+    expect(isTransferTransaction(makeTx('t1', -500, 'transfer', 'Chase Autopay'), catMap)).toBe(true);
+    expect(isTransferTransaction(makeTx('t2', -500, 'cc_payment', 'Amex Payment'), catMap)).toBe(true);
+    expect(isTransferTransaction(makeTx('t3', -50, 'groceries', 'Trader Joes'), catMap)).toBe(false);
+    expect(isTransferTransaction(makeTx('t4', 3000, 'salary', 'Payroll'), catMap)).toBe(false);
+
+    // Split transaction with mixed transfer + expense should NOT be hidden as a pure transfer
+    const mixedSplit: Transaction = {
+      ...makeTx('t5', -100, 'groceries', 'Costco'),
+      splits: [
+        { id: 's1', amount: -80, categoryId: 'groceries' },
+        { id: 's2', amount: -20, categoryId: 'transfer' },
+      ],
+    };
+    expect(isTransferTransaction(mixedSplit, catMap)).toBe(false);
+
+    // Split transaction where every split is a transfer IS a transfer
+    const allTransferSplit: Transaction = {
+      ...makeTx('t6', -1000, 'transfer', 'Bank Transfer'),
+      splits: [
+        { id: 's1', amount: -600, categoryId: 'transfer' },
+        { id: 's2', amount: -400, categoryId: 'cc_payment' },
+      ],
+    };
+    expect(isTransferTransaction(allTransferSplit, catMap)).toBe(true);
   });
 });
 

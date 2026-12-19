@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import type { AppState, Transaction, TransactionSplit } from '../types';
 import { filterTransactionsByTimeframe, type TimeframeKey } from '../lib/analytics';
-import { matchCategory } from '../lib/categories';
+import { isTransferTransaction, matchCategory } from '../lib/categories';
 import { formatCurrency, formatSignedCurrency } from '../lib/format';
 import { exportTransactionsAsCsv } from '../lib/storage';
 import { expandTransactionSplits, isTransactionSplit } from '../lib/splits';
@@ -47,6 +47,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
   const [flowFilter, setFlowFilter] = useState<
     'all' | 'expense' | 'income' | 'uncategorized' | 'overridden'
   >('all');
+  const [hideTransfers, setHideTransfers] = useState(false);
   // Posted transactions and pending transactions are separate lists
   // (pending is filtered out of the synced files' main list); this toggle
   // switches between viewing them.
@@ -104,6 +105,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
           : tx.categoryId === categoryFilter;
         if (!matchesCat) return false;
       }
+      if (hideTransfers && isTransferTransaction(tx, catMap)) return false;
       if (flowFilter === 'expense' && tx.amount >= 0) return false;
       if (flowFilter === 'income' && tx.amount <= 0) return false;
       if (flowFilter === 'uncategorized') {
@@ -153,6 +155,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
     accountFilter,
     categoryFilter,
     flowFilter,
+    hideTransfers,
     sortBy,
     catMap,
     state.categoryOverrides,
@@ -578,6 +581,20 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
             <option value="amount_asc">Sort: Amount (Low → High)</option>
             <option value="amount_desc">Sort: Amount (High → Low)</option>
           </select>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={hideTransfers}
+            className={`filter-toggle${hideTransfers ? ' active' : ''}`}
+            onClick={() => setHideTransfers((v) => !v)}
+            title="Hide transactions categorized as Transfers & Payments"
+          >
+            <span className="toggle-switch-track" aria-hidden="true">
+              <span className="toggle-switch-thumb" />
+            </span>
+            <span>Hide Transfers &amp; Payments</span>
+          </button>
         </div>
 
         <div className="table-wrap">
