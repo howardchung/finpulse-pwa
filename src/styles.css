@@ -702,6 +702,53 @@ tr.clickable:hover td {
   max-width: 170px;
 }
 
+.cat-cell-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cat-select-override {
+  border-color: #a5b4fc;
+  background: var(--primary-soft);
+}
+
+.override-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 4px 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  background: var(--primary-soft);
+  color: var(--primary);
+  border: 1px solid #c7d2fe;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.override-clear-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--primary);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.override-clear-btn:hover {
+  background: #c7d2fe;
+  color: #312e81;
+}
+
 /* Progress Bar */
 .progress-track {
   height: 7px;

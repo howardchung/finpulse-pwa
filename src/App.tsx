@@ -29,7 +29,7 @@ import {
 } from './lib/storage';
 import { createDemoState } from './lib/demoData';
 import { hydrateGitHubConfigFromLocation } from './lib/githubClient';
-import { DEFAULT_OWNER, extractCategoryOverrides, normalizeOwners, replayCategorization, rerunAutoCategorization, applyOwnerCategoryBudgets, getOwnerTaxConfig, getOwnerProjectionConfig, resolveDefaultOwnerName, resolveSyncedOwners, slugifyOwner } from './lib/stateSplit';
+import { DEFAULT_OWNER, clearCategoryOverrides, extractCategoryOverrides, normalizeOwners, replayCategorization, rerunAutoCategorization, applyOwnerCategoryBudgets, getOwnerTaxConfig, getOwnerProjectionConfig, resolveDefaultOwnerName, resolveSyncedOwners, slugifyOwner } from './lib/stateSplit';
 import { applyTransactionSplits, extractTransactionSplits } from './lib/splits';
 import type { NetWorthProjectionConfig } from './lib/projection';
 import { formatRelativeTime } from './lib/format';
@@ -312,6 +312,14 @@ export const App: React.FC = () => {
         pendingTransactions: (prev.pendingTransactions || []).map(categorize),
       };
     });
+  };
+
+  const handleClearCategoryOverrides = (txIds: string[]) => {
+    if (txIds.length === 0) return;
+    setState((prev) => ({
+      ...prev,
+      ...clearCategoryOverrides(prev, txIds),
+    }));
   };
 
   const handleSplitTransaction = (txId: string, splits: TransactionSplit[] | null) => {
@@ -950,6 +958,7 @@ export const App: React.FC = () => {
             <TransactionsView
               state={scopedState}
               onCategorizeTransaction={handleCategorizeTransaction}
+              onClearCategoryOverrides={handleClearCategoryOverrides}
               onBulkCategorizeTransactions={handleBulkCategorizeTransactions}
               onApplyRuleToMerchant={handleApplyRuleToMerchant}
               onSplitTransaction={handleSplitTransaction}

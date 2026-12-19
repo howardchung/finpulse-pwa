@@ -216,6 +216,34 @@ export function replayCategorization(
   });
 }
 
+/**
+ * Deletes manual category overrides for the given transaction IDs and replays
+ * rule-based categorization for those transactions (both posted and pending),
+ * leaving all other transactions untouched.
+ */
+export function clearCategoryOverrides(
+  state: Pick<AppState, 'transactions' | 'pendingTransactions' | 'rules' | 'categoryOverrides'>,
+  txIds: string[]
+): {
+  categoryOverrides: Record<string, string>;
+  transactions: Transaction[];
+  pendingTransactions: Transaction[];
+} {
+  const idSet = new Set(txIds);
+  const nextOverrides = { ...extractCategoryOverrides(state) };
+  for (const txId of idSet) {
+    delete nextOverrides[txId];
+  }
+  const rules = state.rules || [];
+  const replayTargeted = (list: Transaction[]) =>
+    list.map((tx) => (idSet.has(tx.id) ? replayCategorization([tx], rules, nextOverrides)[0] : tx));
+  return {
+    categoryOverrides: nextOverrides,
+    transactions: replayTargeted(state.transactions || []),
+    pendingTransactions: replayTargeted(state.pendingTransactions || []),
+  };
+}
+
 export interface RerunAutoCategorizationResult {
   transactions: Transaction[];
   pendingTransactions: Transaction[];

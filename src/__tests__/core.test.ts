@@ -43,6 +43,7 @@ import { createGitHubStore } from '../../scripts/githubStore';
 import { buildKingCountyWhereClause, lookupKingCountyProperty } from '../lib/property';
 import {
   applyOwnerCategoryBudgets,
+  clearCategoryOverrides,
   composeAppState,
   extractSyncedState,
   extractSyncedStates,
@@ -1261,6 +1262,64 @@ describe('Split (per-owner synced files + user.json)', () => {
     const replayed = replayCategorization([tx], [], {});
     expect(replayed[0].manualCategory).toBeUndefined();
     expect(replayed[0].categoryId).toBe(matchCategory(tx, []));
+  });
+
+  it('clearCategoryOverrides deletes targeted overrides across posted and pending without touching other transactions', () => {
+    const rules = [
+      { id: 'r_starbucks', pattern: 'starbucks', categoryId: 'dining', matchField: 'any' as const },
+    ];
+    const transactions = [
+      // Targeted override that differs from matching rule -> reverts to dining
+      { ...makeTx('t_override_rule', -6, 'shopping', 'STARBUCKS'), manualCategory: true },
+      // Targeted override with no matching rule -> reverts to uncategorized
+      { ...makeTx('t_override_none', -42, 'travel', 'Corner Shop'), manualCategory: true },
+      // Targeted override matching the rule category -> stays dining but clears manualCategory
+      { ...makeTx('t_override_same', -5, 'dining', 'STARBUCKS'), manualCategory: true },
+      // Untargeted override -> preserved as-is
+      { ...makeTx('t_keep_override', -7, 'groceries', 'STARBUCKS'), manualCategory: true },
+      // Untargeted non-override whose category doesn't match the new rule -> untouched
+      makeTx('t_untouched', -8, 'uncategorized', 'STARBUCKS'),
+    ];
+    const pendingTransactions = [
+      { ...makeTx('t_pending_override', -9, 'charity', 'STARBUCKS'), pending: true, manualCategory: true },
+    ];
+
+    const result = clearCategoryOverrides(
+      {
+        transactions,
+        pendingTransactions,
+        rules,
+        categoryOverrides: {
+          t_override_rule: 'shopping',
+          t_override_none: 'travel',
+          t_override_same: 'dining',
+          t_keep_override: 'groceries',
+          t_pending_override: 'charity',
+        },
+      },
+      ['t_override_rule', 't_override_none', 't_override_same', 't_pending_override']
+    );
+
+    expect(result.categoryOverrides).toEqual({ t_keep_override: 'groceries' });
+
+    expect(result.transactions[0].categoryId).toBe('dining');
+    expect(result.transactions[0].manualCategory).toBeUndefined();
+
+    expect(result.transactions[1].categoryId).toBe('uncategorized');
+    expect(result.transactions[1].manualCategory).toBeUndefined();
+
+    expect(result.transactions[2].categoryId).toBe('dining');
+    expect(result.transactions[2].manualCategory).toBeUndefined();
+
+    expect(result.transactions[3]).toBe(transactions[3]);
+    expect(result.transactions[3].categoryId).toBe('groceries');
+    expect(result.transactions[3].manualCategory).toBe(true);
+
+    expect(result.transactions[4]).toBe(transactions[4]);
+    expect(result.transactions[4].categoryId).toBe('uncategorized');
+
+    expect(result.pendingTransactions[0].categoryId).toBe('dining');
+    expect(result.pendingTransactions[0].manualCategory).toBeUndefined();
   });
 
   it('rerunAutoCategorization counts only transactions whose category actually changes', () => {

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { AppState, Transaction, TransactionSplit } from '../types';
 import { filterTransactionsByTimeframe, type TimeframeKey } from '../lib/analytics';
+import { matchCategory } from '../lib/categories';
 import { formatCurrency, formatSignedCurrency } from '../lib/format';
 import { exportTransactionsAsCsv } from '../lib/storage';
 import { expandTransactionSplits, isTransactionSplit } from '../lib/splits';
@@ -20,6 +21,7 @@ import { SplitTransactionModal } from './SplitTransactionModal';
 interface TransactionsViewProps {
   state: AppState;
   onCategorizeTransaction: (txId: string, categoryId: string) => void;
+  onClearCategoryOverrides: (txIds: string[]) => void;
   onBulkCategorizeTransactions: (
     txIds: string[],
     categoryId: string,
@@ -34,6 +36,7 @@ type SortKey = 'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc' | 'amount
 export const TransactionsView: React.FC<TransactionsViewProps> = ({
   state,
   onCategorizeTransaction,
+  onClearCategoryOverrides,
   onBulkCategorizeTransactions,
   onApplyRuleToMerchant,
   onSplitTransaction,
@@ -41,7 +44,9 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
   const [search, setSearch] = useState('');
   const [accountFilter, setAccountFilter] = useState('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
-  const [flowFilter, setFlowFilter] = useState<'all' | 'expense' | 'income' | 'uncategorized'>('all');
+  const [flowFilter, setFlowFilter] = useState<
+    'all' | 'expense' | 'income' | 'uncategorized' | 'overridden'
+  >('all');
   // Posted transactions and pending transactions are separate lists
   // (pending is filtered out of the synced files' main list); this toggle
   // switches between viewing them.
@@ -107,6 +112,11 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
           : tx.categoryId === 'uncategorized';
         if (!isUncat) return false;
       }
+      if (flowFilter === 'overridden') {
+        const isOverride =
+          !split && Boolean(tx.manualCategory || state.categoryOverrides?.[tx.id]);
+        if (!isOverride) return false;
+      }
       if (q) {
         const splitText = split
           ? tx.splits!
@@ -145,6 +155,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
     flowFilter,
     sortBy,
     catMap,
+    state.categoryOverrides,
   ]);
 
   const totals = useMemo(() => {
@@ -210,6 +221,19 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
     setSelectedIds(new Set(filtered.map((t) => t.id)));
   };
 
+  const selectedOverrideIds = useMemo(() => {
+    if (selectedIds.size === 0) return [];
+    const sourceTxs = listScope === 'pending' ? pendingTransactions : state.transactions;
+    return sourceTxs
+      .filter(
+        (tx) =>
+          selectedIds.has(tx.id) &&
+          !isTransactionSplit(tx) &&
+          Boolean(tx.manualCategory || state.categoryOverrides?.[tx.id])
+      )
+      .map((tx) => tx.id);
+  }, [selectedIds, listScope, pendingTransactions, state.transactions, state.categoryOverrides]);
+
   const handleBulkApply = () => {
     const ids = Array.from(selectedIds);
     if (ids.length === 0) return;
@@ -222,6 +246,23 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
     );
     setSelectedIds(new Set());
     setBulkSaveRules(false);
+  };
+
+  const handleBulkClearOverrides = () => {
+    if (selectedOverrideIds.length === 0) return;
+    onClearCategoryOverrides(selectedOverrideIds);
+    setBulkStatusMsg(
+      `Deleted ${selectedOverrideIds.length} category override${
+        selectedOverrideIds.length === 1 ? '' : 's'
+      } and reverted to auto-categorization.`
+    );
+    setSelectedIds(new Set());
+    setBulkSaveRules(false);
+  };
+
+  const handleClearOverride = (tx: Transaction) => {
+    onClearCategoryOverrides([tx.id]);
+    setRulePrompt(null);
   };
 
   const handleCategoryChange = (tx: Transaction, newCategoryId: string) => {
@@ -363,6 +404,17 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
             <button type="button" className="btn btn-primary btn-sm" onClick={handleBulkApply}>
               Apply to {selectedIds.size}
             </button>
+            {selectedOverrideIds.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={handleBulkClearOverrides}
+                title="Remove manual category overrides and revert to rule-based categories"
+              >
+                Delete {selectedOverrideIds.length} Override
+                {selectedOverrideIds.length === 1 ? '' : 's'}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -496,6 +548,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
             <option value="expense">Expenses Only</option>
             <option value="income">Income Only</option>
             <option value="uncategorized">Uncategorized</option>
+            <option value="overridden">Category Overrides</option>
           </select>
 
           <select
@@ -597,6 +650,12 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                   const cat = catMap.get(tx.categoryId);
                   const isSelected = selectedIds.has(tx.id);
                   const split = isTransactionSplit(tx);
+                  const isOverride =
+                    !split && Boolean(tx.manualCategory || state.categoryOverrides?.[tx.id]);
+                  const autoCategoryId = isOverride ? matchCategory(tx, state.rules) : null;
+                  const autoCategoryName = autoCategoryId
+                    ? catMap.get(autoCategoryId)?.name || autoCategoryId
+                    : '';
                   return (
                     <tr
                       key={tx.id}
@@ -657,13 +716,13 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                             </button>
                           </div>
                         ) : (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <div className="cat-cell-controls">
                             <span
                               className="cat-dot"
                               style={{ background: cat?.color || '#94a3b8' }}
                             />
                             <select
-                              className="cat-select"
+                              className={`cat-select${isOverride ? ' cat-select-override' : ''}`}
                               value={tx.categoryId}
                               onChange={(e) => handleCategoryChange(tx, e.target.value)}
                               aria-label={`Category for ${tx.merchant}`}
@@ -674,6 +733,23 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                                 </option>
                               ))}
                             </select>
+                            {isOverride && (
+                              <span
+                                className="override-badge"
+                                title={`Manual category override (auto: ${autoCategoryName})`}
+                              >
+                                <span>Override</span>
+                                <button
+                                  type="button"
+                                  className="override-clear-btn"
+                                  onClick={() => handleClearOverride(tx)}
+                                  title={`Delete category override (revert to ${autoCategoryName})`}
+                                  aria-label={`Delete category override for ${tx.merchant}`}
+                                >
+                                  <X size={11} />
+                                </button>
+                              </span>
+                            )}
                             {tx.amount !== 0 && (
                               <button
                                 type="button"
