@@ -6,7 +6,10 @@ import {
   parseFinpulseStateForOwner,
   type OwnerAccount,
 } from '../lib/summary';
-import { buildOwnerSummaryFromPersistedState } from '../../scripts/summary';
+import {
+  buildOwnerSummaryFromPersistedState,
+  isSummaryUnchanged,
+} from '../../scripts/summary';
 import { summaryFileForOwner as scriptSummaryFileForOwner } from '../../scripts/sync';
 
 describe('per-owner summary API producer', () => {
@@ -391,5 +394,56 @@ describe('per-owner summary API producer', () => {
     expect(summary.generatedAt).toBe(1796650000000);
     expect(summary.balances.businessChecking).toBe(12000);
     expect(summary.summary.netWorth).toBe(12000);
+  });
+
+  it('isSummaryUnchanged ignores generatedAt and detects real content changes', () => {
+    const synced = {
+      version: 1,
+      demoMode: false,
+      lastSyncedAt: 1796644187950,
+      syncErrors: [],
+      accounts: [
+        {
+          id: 'a1',
+          name: 'TOTAL CHECKING',
+          institution: 'Chase',
+          currency: 'USD',
+          balance: 1000,
+          availableBalance: 1000,
+          balanceDate: 1796627555,
+          type: 'checking',
+          isManual: false,
+        },
+      ],
+      transactions: [],
+      pendingTransactions: [],
+      snapshots: [],
+      propertyValues: {},
+    };
+    const userHint = {
+      version: 1,
+      defaultOwnerName: 'Howard',
+      owners: ['Casey'],
+      accountOverrides: { a1: { owner: 'Casey', type: 'checking' } },
+      categories: [],
+      rules: [],
+      categoryOverrides: {},
+      transactionSplits: {},
+      manualAccounts: [],
+      manualSnapshots: [],
+    };
+
+    const earlier = buildOwnerSummaryFromPersistedState(synced, userHint, 'Casey', 1000);
+    const later = buildOwnerSummaryFromPersistedState(synced, userHint, 'Casey', 2000);
+    expect(isSummaryUnchanged(earlier as unknown as Record<string, unknown>, later)).toBe(true);
+    expect(isSummaryUnchanged(null, later)).toBe(false);
+
+    const updated = buildOwnerSummaryFromPersistedState(
+      { ...synced, accounts: [{ ...synced.accounts[0], balance: 1250 }] },
+      userHint,
+      'Casey',
+      3000
+    );
+    expect(isSummaryUnchanged(earlier as unknown as Record<string, unknown>, updated)).toBe(false);
   });
 });

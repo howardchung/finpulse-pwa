@@ -1,0 +1,38 @@
+name: Hourly Summary Refresh
+
+on:
+  schedule:
+    - cron: '0 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: hourly-summary
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  summary:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout FinPulse
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build refresh scripts
+        run: npm run build:scripts
+
+      - name: Publish per-owner summary JSON files
+        env:
+          GITHUB_DATA_REPO: howardchung/data
+          GITHUB_DATA_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+        run: node dist-scripts/run-summary.js

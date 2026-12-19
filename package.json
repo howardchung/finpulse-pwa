@@ -9,6 +9,7 @@
     "build:scripts": "tsc -p tsconfig.scripts.json",
     "build": "tsc && npm run build:scripts && vite build",
     "refresh": "npm run build:scripts && node --env-file-if-exists=.env dist-scripts/run-refresh.js",
+    "refresh:summary": "npm run build:scripts && node --env-file-if-exists=.env dist-scripts/run-summary.js",
     "test": "vitest run"
   },
   "dependencies": {
