@@ -8,6 +8,7 @@ import {
   Search,
   Sparkles,
   Split,
+  Undo2,
   X,
 } from 'lucide-react';
 import type { AppState, Transaction, TransactionSplit } from '../types';
@@ -751,21 +752,16 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                               ))}
                             </select>
                             {isOverride && (
-                              <span
-                                className="override-badge"
-                                title={`Manual category override (auto: ${autoCategoryName})`}
+                              <button
+                                type="button"
+                                className="override-undo-btn"
+                                onClick={() => handleClearOverride(tx)}
+                                title={`Revert category override to ${autoCategoryName}`}
+                                aria-label={`Revert category override for ${tx.merchant} to ${autoCategoryName}`}
                               >
-                                <span>Override</span>
-                                <button
-                                  type="button"
-                                  className="override-clear-btn"
-                                  onClick={() => handleClearOverride(tx)}
-                                  title={`Delete category override (revert to ${autoCategoryName})`}
-                                  aria-label={`Delete category override for ${tx.merchant}`}
-                                >
-                                  <X size={11} />
-                                </button>
-                              </span>
+                                <Undo2 size={12} />
+                                <span>{autoCategoryName}</span>
+                              </button>
                             )}
                             {tx.amount !== 0 && (
                               <button
