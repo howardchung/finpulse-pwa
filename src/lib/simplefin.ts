@@ -2,12 +2,62 @@ import type {
   Account,
   AccountType,
   AppState,
+  Holding,
   SimpleFinAccount,
+  SimpleFinHolding,
   SimpleFinSyncResponse,
   Transaction,
 } from '../types';
 import { matchCategory, normalizeMerchant } from './categories';
 import { computeCurrentNetWorth } from './analytics';
+
+function parseOptionalNumber(val: string | number | undefined | null): number | undefined {
+  if (val === undefined || val === null || val === '') return undefined;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : undefined;
+}
+
+export function parseSimpleFinHoldings(
+  rawHoldings: SimpleFinHolding[] | undefined,
+  accountId: string,
+  fallbackCurrency = 'USD'
+): Holding[] | undefined {
+  if (!Array.isArray(rawHoldings) || rawHoldings.length === 0) return undefined;
+
+  const parsed: Holding[] = [];
+  for (let i = 0; i < rawHoldings.length; i++) {
+    const h = rawHoldings[i];
+    if (!h || typeof h !== 'object') continue;
+    const symbol = String(h.symbol || '').trim();
+    const description = String(h.description || symbol || 'Holding').trim();
+    const shares = parseOptionalNumber(h.shares) ?? 0;
+    const marketValue = parseOptionalNumber(h.market_value) ?? 0;
+    const costBasis = parseOptionalNumber(h.cost_basis);
+    const purchasePrice = parseOptionalNumber(h.purchase_price);
+    const currency = String(h.currency || fallbackCurrency || 'USD').trim() || 'USD';
+    const created =
+      typeof h.created === 'number' && Number.isFinite(h.created) && h.created > 0
+        ? h.created
+        : undefined;
+    const id = h.id ? String(h.id) : `${accountId}:${symbol || description}:${i}`;
+
+    parsed.push({
+      id,
+      symbol,
+      description,
+      shares,
+      marketValue,
+      ...(costBasis !== undefined ? { costBasis } : {}),
+      ...(purchasePrice !== undefined ? { purchasePrice } : {}),
+      currency,
+      ...(created !== undefined ? { created } : {}),
+    });
+  }
+
+  if (parsed.length === 0) return undefined;
+  parsed.sort((a, b) => b.marketValue - a.marketValue || a.symbol.localeCompare(b.symbol));
+  return parsed;
+}
 
 export function inferAccountType(sfAccount: SimpleFinAccount): AccountType {
   const name = `${sfAccount.name || ''} ${sfAccount.org?.name || ''}`.toLowerCase();
@@ -19,7 +69,10 @@ export function inferAccountType(sfAccount: SimpleFinAccount): AccountType {
   if (/(loan|mortgage|auto|student|heloc|debt)/i.test(name)) {
     return 'loan';
   }
-  if (/(401k|ira|brokerage|invest|vanguard|fidelity|schwab|roth|wealth|equity)/i.test(name)) {
+  if (
+    /(401k|ira|brokerage|invest|vanguard|fidelity|schwab|roth|wealth|equity)/i.test(name) ||
+    (Array.isArray(sfAccount.holdings) && sfAccount.holdings.length > 0)
+  ) {
     return 'investment';
   }
   if (/(saving|hysa|money market|reserve|cd\b)/i.test(name)) {
@@ -57,6 +110,8 @@ export function mergeSimpleFinPayload(
     const availableBalance =
       sfAcc['available-balance'] !== undefined ? Number(sfAcc['available-balance']) : undefined;
 
+    const holdings = parseSimpleFinHoldings(sfAcc.holdings, sfAcc.id, sfAcc.currency || 'USD');
+
     return {
       id: sfAcc.id,
       name: sfAcc.name || 'Unnamed Account',
@@ -71,6 +126,7 @@ export function mergeSimpleFinPayload(
       type: existing?.type || inferAccountType(sfAcc),
       owner: existing?.owner || 'Default',
       isManual: false,
+      ...(holdings ? { holdings } : {}),
     };
   });
 

@@ -21,6 +21,18 @@ export interface SimpleFinTransaction {
   pending?: boolean;
 }
 
+export interface SimpleFinHolding {
+  id?: string;
+  created?: number;
+  currency?: string;
+  cost_basis?: string | number;
+  description?: string;
+  market_value?: string | number;
+  purchase_price?: string | number;
+  shares?: string | number;
+  symbol?: string;
+}
+
 export interface SimpleFinAccount {
   id: string;
   name: string;
@@ -31,6 +43,7 @@ export interface SimpleFinAccount {
   org?: SimpleFinOrg;
   conn_id?: string;
   transactions?: SimpleFinTransaction[];
+  holdings?: SimpleFinHolding[];
 }
 
 export interface SimpleFinSyncResponse {
@@ -80,6 +93,18 @@ export interface PropertyValuation {
   fetchedAt: number;
 }
 
+export interface Holding {
+  id: string;
+  symbol: string;
+  description: string;
+  shares: number;
+  marketValue: number;
+  costBasis?: number;
+  purchasePrice?: number;
+  currency: string;
+  created?: number;
+}
+
 export interface Account {
   id: string;
   name: string;
@@ -92,6 +117,7 @@ export interface Account {
   owner?: string;
   isManual?: boolean;
   propertyMeta?: PropertyMeta;
+  holdings?: Holding[];
 }
 
 export type CategoryKind = 'income' | 'expense' | 'transfer';

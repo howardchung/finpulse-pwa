@@ -24,6 +24,7 @@ import {
 import { formatCurrency, formatPercent, formatSignedCurrency } from '../lib/format';
 import { fetchSp500YtdFromGitHub } from '../lib/storage';
 import { projectNetWorth, type NetWorthProjectionConfig } from '../lib/projection';
+import { HoldingsSection } from './HoldingsSection';
 
 interface NetWorthViewProps {
   state: AppState;
@@ -614,6 +615,8 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
           </ResponsiveContainer>
         </div>
       </div>
+
+      <HoldingsSection accounts={state.accounts} />
 
       <div style={{ marginTop: 16, paddingTop: 20, borderTop: '1px solid var(--border)' }}>
         <h2 className="card-title" style={{ fontSize: 18, display: 'flex', alignItems: 'center', gap: 8 }}>

@@ -3,6 +3,8 @@ import {
   AlertCircle,
   Building2,
   Check,
+  ChevronDown,
+  ChevronRight,
   Pencil,
   Plus,
   RefreshCw,
@@ -13,7 +15,8 @@ import {
   X,
 } from 'lucide-react';
 import type { Account, AccountType, AppState } from '../types';
-import { formatCurrency } from '../lib/format';
+import { formatCurrency, formatPercent, formatSignedCurrency } from '../lib/format';
+import { computeHoldingMetrics, formatShares } from '../lib/holdings';
 import { slugifyOwner } from '../lib/stateSplit';
 import {
   lookupKingCountyProperty,
@@ -94,6 +97,12 @@ export const AccountsSection: React.FC<AccountsSectionProps> = ({
   // Inline balance edit for manual accounts
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingBalance, setEditingBalance] = useState('');
+
+  // Expandable holdings rows for investment accounts
+  const [expandedHoldingsIds, setExpandedHoldingsIds] = useState<Record<string, boolean>>({});
+  const toggleAccountHoldings = (accountId: string) => {
+    setExpandedHoldingsIds((prev) => ({ ...prev, [accountId]: !prev[accountId] }));
+  };
 
   const handleAddAccount = (e: React.FormEvent) => {
     e.preventDefault();
@@ -706,8 +715,12 @@ export const AccountsSection: React.FC<AccountsSectionProps> = ({
               {(showAllAccountsTable ? allAccounts : state.accounts).map((acc) => {
                 const isLiab = acc.type === 'credit' || acc.type === 'loan' || acc.balance < 0;
                 const isEditing = editingId === acc.id;
+                const holdings = acc.holdings || [];
+                const isExpanded = Boolean(expandedHoldingsIds[acc.id]) && holdings.length > 0;
+                const holdingsTotal = holdings.reduce((s, h) => s + h.marketValue, 0);
                 return (
-                  <tr key={acc.id}>
+                  <React.Fragment key={acc.id}>
+                  <tr>
                     <td>
                       <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                         {acc.name}
@@ -716,6 +729,25 @@ export const AccountsSection: React.FC<AccountsSectionProps> = ({
                         ) : acc.isManual ? (
                           <span className="badge">Manual</span>
                         ) : null}
+                        {holdings.length > 0 && (
+                          <button
+                            type="button"
+                            className="badge"
+                            style={{
+                              cursor: 'pointer',
+                              border: 'none',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 3,
+                            }}
+                            onClick={() => toggleAccountHoldings(acc.id)}
+                            aria-expanded={isExpanded}
+                            aria-label={`Toggle holdings for ${acc.name}`}
+                          >
+                            {isExpanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+                            {holdings.length} {holdings.length === 1 ? 'holding' : 'holdings'}
+                          </button>
+                        )}
                       </div>
                       <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
                         {acc.institution}
@@ -827,6 +859,69 @@ export const AccountsSection: React.FC<AccountsSectionProps> = ({
                       )}
                     </td>
                   </tr>
+                  {isExpanded && (
+                    <tr style={{ background: 'var(--surface-subtle)' }}>
+                      <td colSpan={5} style={{ padding: '10px 14px' }}>
+                        <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 6 }}>
+                          Holdings in {acc.name} ({holdings.length})
+                        </div>
+                        <table style={{ width: '100%', fontSize: 12.5 }}>
+                          <thead>
+                            <tr>
+                              <th style={{ padding: '4px 6px' }}>Security</th>
+                              <th className="text-right" style={{ padding: '4px 6px' }}>Shares</th>
+                              <th className="text-right" style={{ padding: '4px 6px' }}>Market Value</th>
+                              <th className="text-right" style={{ padding: '4px 6px' }}>Gain / Loss</th>
+                              <th className="text-right" style={{ padding: '4px 6px' }}>Weight</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {holdings.map((h) => {
+                              const m = computeHoldingMetrics(h, holdingsTotal);
+                              return (
+                                <tr key={h.id}>
+                                  <td style={{ padding: '5px 6px' }}>
+                                    <span style={{ fontWeight: 700 }}>{h.symbol || '—'}</span>
+                                    <span style={{ color: 'var(--text-muted)', marginLeft: 6, fontSize: 11.5 }}>
+                                      {h.description}
+                                    </span>
+                                  </td>
+                                  <td className="text-right num" style={{ padding: '5px 6px' }}>
+                                    {formatShares(h.shares)}
+                                  </td>
+                                  <td className="text-right num" style={{ padding: '5px 6px', fontWeight: 600 }}>
+                                    {formatCurrency(h.marketValue)}
+                                  </td>
+                                  <td
+                                    className={`text-right num ${
+                                      m.gainDollar !== undefined
+                                        ? m.gainDollar >= 0
+                                          ? 'text-emerald'
+                                          : 'text-rose'
+                                        : 'text-muted'
+                                    }`}
+                                    style={{ padding: '5px 6px' }}
+                                  >
+                                    {m.gainDollar !== undefined
+                                      ? `${formatSignedCurrency(m.gainDollar)}${
+                                          m.gainPct !== undefined
+                                            ? ` (${m.gainPct >= 0 ? '+' : ''}${formatPercent(m.gainPct)})`
+                                            : ''
+                                        }`
+                                      : '—'}
+                                  </td>
+                                  <td className="text-right num text-muted" style={{ padding: '5px 6px' }}>
+                                    {formatPercent(m.allocationPct)}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </td>
+                    </tr>
+                  )}
+                  </React.Fragment>
                 );
               })}
             </tbody>

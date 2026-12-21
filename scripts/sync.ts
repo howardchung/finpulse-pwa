@@ -95,6 +95,18 @@ export function buildSimpleFinAccountsRequest(
   return { url: target.toString(), headers };
 }
 
+export interface SimpleFinPayloadHolding {
+  id?: string;
+  created?: number;
+  currency?: string;
+  cost_basis?: string | number;
+  description?: string;
+  market_value?: string | number;
+  purchase_price?: string | number;
+  shares?: string | number;
+  symbol?: string;
+}
+
 export interface SimpleFinPayload {
   accounts: Array<{
     id: string;
@@ -114,6 +126,7 @@ export interface SimpleFinPayload {
       memo?: string;
       pending?: boolean;
     }>;
+    holdings?: SimpleFinPayloadHolding[];
   }>;
   errors?: string[];
   errlist?: Array<{ code?: string; msg?: string }>;
@@ -144,6 +157,18 @@ export function computeSimpleFinStartDate(daysBack: number, now = Date.now()): n
   return Math.floor(dayStart.getTime() / 1000) - lookbackDays * 86400;
 }
 
+export interface PersistedHolding {
+  id: string;
+  symbol: string;
+  description: string;
+  shares: number;
+  marketValue: number;
+  costBasis?: number;
+  purchasePrice?: number;
+  currency: string;
+  created?: number;
+}
+
 export interface PersistedAccount {
   id: string;
   name: string;
@@ -156,6 +181,7 @@ export interface PersistedAccount {
   owner?: string;
   isManual?: boolean;
   propertyMeta?: PropertyMetaLike;
+  holdings?: PersistedHolding[];
 }
 
 export interface PersistedTransaction {
@@ -688,11 +714,67 @@ export function matchCategoryServer(
   return tx.amount > 0 ? 'other_income' : 'uncategorized';
 }
 
-function inferAccountTypeServer(name: string, orgName: string, balance: number): string {
+function parseOptionalNumberServer(val: string | number | undefined | null): number | undefined {
+  if (val === undefined || val === null || val === '') return undefined;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : undefined;
+}
+
+export function parseSimpleFinHoldingsServer(
+  rawHoldings: SimpleFinPayloadHolding[] | undefined,
+  accountId: string,
+  fallbackCurrency = 'USD'
+): PersistedHolding[] | undefined {
+  if (!Array.isArray(rawHoldings) || rawHoldings.length === 0) return undefined;
+
+  const parsed: PersistedHolding[] = [];
+  for (let i = 0; i < rawHoldings.length; i++) {
+    const h = rawHoldings[i];
+    if (!h || typeof h !== 'object') continue;
+    const symbol = String(h.symbol || '').trim();
+    const description = String(h.description || symbol || 'Holding').trim();
+    const shares = parseOptionalNumberServer(h.shares) ?? 0;
+    const marketValue = parseOptionalNumberServer(h.market_value) ?? 0;
+    const costBasis = parseOptionalNumberServer(h.cost_basis);
+    const purchasePrice = parseOptionalNumberServer(h.purchase_price);
+    const currency = String(h.currency || fallbackCurrency || 'USD').trim() || 'USD';
+    const created =
+      typeof h.created === 'number' && Number.isFinite(h.created) && h.created > 0
+        ? h.created
+        : undefined;
+    const id = h.id ? String(h.id) : `${accountId}:${symbol || description}:${i}`;
+
+    parsed.push({
+      id,
+      symbol,
+      description,
+      shares,
+      marketValue,
+      ...(costBasis !== undefined ? { costBasis } : {}),
+      ...(purchasePrice !== undefined ? { purchasePrice } : {}),
+      currency,
+      ...(created !== undefined ? { created } : {}),
+    });
+  }
+
+  if (parsed.length === 0) return undefined;
+  parsed.sort((a, b) => b.marketValue - a.marketValue || a.symbol.localeCompare(b.symbol));
+  return parsed;
+}
+
+function inferAccountTypeServer(
+  name: string,
+  orgName: string,
+  balance: number,
+  hasHoldings = false
+): string {
   const text = `${name} ${orgName}`.toLowerCase();
   if (/(credit|visa|mastercard|amex|sapphire|discover|freedom|card)/i.test(text)) return 'credit';
   if (/(loan|mortgage|auto|student|heloc|debt)/i.test(text)) return 'loan';
-  if (/(401k|ira|brokerage|invest|vanguard|fidelity|schwab|roth|wealth|equity)/i.test(text)) {
+  if (
+    /(401k|ira|brokerage|invest|vanguard|fidelity|schwab|roth|wealth|equity)/i.test(text) ||
+    hasHoldings
+  ) {
     return 'investment';
   }
   if (/(saving|hysa|money market|reserve|cd\b)/i.test(text)) return 'savings';
@@ -721,6 +803,11 @@ export function mergeSimpleFinPayloadOnServer(
     const avail =
       sfAcc['available-balance'] !== undefined ? Number(sfAcc['available-balance']) : undefined;
     const orgName = sfAcc.org?.name || sfAcc.org?.domain || 'SimpleFIN Institution';
+    const holdings = parseSimpleFinHoldingsServer(
+      sfAcc.holdings,
+      sfAcc.id,
+      sfAcc.currency || 'USD'
+    );
 
     return {
       id: sfAcc.id,
@@ -730,9 +817,12 @@ export function mergeSimpleFinPayloadOnServer(
       balance: Number.isFinite(balance) ? balance : 0,
       availableBalance: avail !== undefined && Number.isFinite(avail) ? avail : undefined,
       balanceDate: sfAcc['balance-date'] || Math.floor(syncedAt / 1000),
-      type: existing?.type || inferAccountTypeServer(sfAcc.name || '', orgName, balance),
+      type:
+        existing?.type ||
+        inferAccountTypeServer(sfAcc.name || '', orgName, balance, Boolean(holdings?.length)),
       owner: existing?.owner || 'Default',
       isManual: false,
+      ...(holdings ? { holdings } : {}),
     };
   });
 
@@ -886,6 +976,11 @@ export function mergeSimpleFinIntoSyncedState(
     const avail =
       sfAcc['available-balance'] !== undefined ? Number(sfAcc['available-balance']) : undefined;
     const orgName = sfAcc.org?.name || sfAcc.org?.domain || 'SimpleFIN Institution';
+    const holdings = parseSimpleFinHoldingsServer(
+      sfAcc.holdings,
+      sfAcc.id,
+      sfAcc.currency || 'USD'
+    );
 
     return {
       id: sfAcc.id,
@@ -895,12 +990,15 @@ export function mergeSimpleFinIntoSyncedState(
       balance: Number.isFinite(balance) ? balance : 0,
       availableBalance: avail !== undefined && Number.isFinite(avail) ? avail : undefined,
       balanceDate: sfAcc['balance-date'] || Math.floor(syncedAt / 1000),
-      type: existing?.type || inferAccountTypeServer(sfAcc.name || '', orgName, balance),
+      type:
+        existing?.type ||
+        inferAccountTypeServer(sfAcc.name || '', orgName, balance, Boolean(holdings?.length)),
       // Ownership lives in user.json; the override wins over any legacy
       // in-file owner carried over from the previous combined state.
       // References to non-resolved owners normalize to the default owner.
       owner: normalizeOwner(accountOverrides[sfAcc.id]?.owner || existing?.owner),
       isManual: false,
+      ...(holdings ? { holdings } : {}),
     };
   });
 
