@@ -123,7 +123,7 @@ export const SimpleFinModal: React.FC<SimpleFinModalProps> = ({
         <div className="banner banner-info" style={{ marginBottom: 16 }}>
           <div style={{ flex: 1 }}>
             <strong>How it works:</strong> GitHub Actions refreshes SimpleFIN accounts and S&amp;P 500
-            YTD data daily at <strong>08:00 UTC</strong> into GitHub. Enter a fine-grained{' '}
+            YTD data daily into GitHub. Enter a fine-grained{' '}
             <a
               href="https://github.com/settings/personal-access-tokens/new"
               target="_blank"
