@@ -110,7 +110,16 @@ export const HoldingsSection: React.FC<HoldingsSectionProps> = ({ accounts }) =>
         </div>
 
         {allSummary.positionCount > 0 && (
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <div
+            style={{
+              display: 'flex',
+              gap: 8,
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              minWidth: 0,
+              maxWidth: '100%',
+            }}
+          >
             {allSummary.accountsWithHoldings.length > 1 && (
               <select
                 className="select"
