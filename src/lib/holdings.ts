@@ -66,24 +66,49 @@ export function formatShares(shares: number): string {
 
 /**
  * Resolves total position cost basis from a SimpleFIN holding.
- * Most brokerages through SimpleFIN Bridge report `cost_basis` as total position
- * cost, while a few report per-share cost (matching `purchase_price`).
- * Returns `undefined` when cost basis is absent or <= 0.
+ * Brokerages through SimpleFIN Bridge vary in how they populate basis fields:
+ * - Some (e.g. Fidelity, Robinhood) report `cost_basis: 0` and provide per-share
+ *   average cost in `purchase_price` -> total basis is `purchasePrice * shares`.
+ * - Some report total position cost in `cost_basis`.
+ * - Others (e.g. Merrill Edge) report per-share cost in `cost_basis` (either
+ *   matching `purchase_price`, or with `purchase_price: 0` where `cost_basis`
+ *   sits near the per-share price rather than the position's market value).
+ * Returns `undefined` when neither cost basis nor purchase price is available.
  */
 export function resolveTotalCostBasis(holding: Holding): number | undefined {
-  const { costBasis, purchasePrice, shares } = holding;
-  if (costBasis === undefined || !Number.isFinite(costBasis) || costBasis <= 0) {
+  const { costBasis, purchasePrice, shares, marketValue } = holding;
+  const hasCostBasis = costBasis !== undefined && Number.isFinite(costBasis) && costBasis > 0;
+  const hasPurchasePrice =
+    purchasePrice !== undefined && Number.isFinite(purchasePrice) && purchasePrice > 0;
+  const hasShares = Number.isFinite(shares) && shares > 0;
+
+  if (!hasCostBasis) {
+    if (hasPurchasePrice && hasShares) {
+      return Math.round(purchasePrice * shares * 100) / 100;
+    }
     return undefined;
   }
+
   if (
-    purchasePrice !== undefined &&
-    Number.isFinite(purchasePrice) &&
-    purchasePrice > 0 &&
+    hasPurchasePrice &&
     shares > 1 &&
     Math.abs(costBasis - purchasePrice) / purchasePrice < 0.01
   ) {
     return Math.round(costBasis * shares * 100) / 100;
   }
+
+  // Some brokerages populate per-share cost in `cost_basis` while leaving
+  // `purchase_price` at 0/unset. Detect that when the position has multiple
+  // shares, treating `costBasis` as total would imply an extreme (>= 10x)
+  // discrepancy from market value, and `costBasis` sits near the unit price.
+  if (!hasPurchasePrice && shares >= 5 && Number.isFinite(marketValue) && marketValue > 0) {
+    const unitPrice = marketValue / shares;
+    const ratioToUnitPrice = costBasis / unitPrice;
+    if (marketValue / costBasis >= 10 && ratioToUnitPrice >= 0.25 && ratioToUnitPrice <= 4) {
+      return Math.round(costBasis * shares * 100) / 100;
+    }
+  }
+
   return Math.round(costBasis * 100) / 100;
 }
 

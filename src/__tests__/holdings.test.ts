@@ -268,7 +268,7 @@ describe('Holdings analytics & cost basis resolution', () => {
       })
     ).toBe(2000);
 
-    // Zero or undefined cost basis -> unknown
+    // Zero or undefined cost basis without purchasePrice -> unknown
     expect(
       resolveTotalCostBasis({
         id: '3',
@@ -280,6 +280,62 @@ describe('Holdings analytics & cost basis resolution', () => {
         currency: 'USD',
       })
     ).toBeUndefined();
+
+    // Fidelity / Robinhood convention: costBasis is 0, purchasePrice is per-share average cost
+    expect(
+      resolveTotalCostBasis({
+        id: '4',
+        symbol: 'VOO',
+        description: 'Vanguard 500 Index Fund',
+        shares: 187.136,
+        marketValue: 125512.11,
+        costBasis: 0,
+        purchasePrice: 557.4941,
+        currency: 'USD',
+      })
+    ).toBe(104327.22);
+
+    // Zero shares with purchasePrice -> unknown
+    expect(
+      resolveTotalCostBasis({
+        id: '5',
+        symbol: 'SPAXX',
+        description: 'Fidelity Government Money Market Fund',
+        shares: 0,
+        marketValue: 0,
+        costBasis: 0,
+        purchasePrice: 1,
+        currency: 'USD',
+      })
+    ).toBeUndefined();
+
+    // Per-share costBasis with purchasePrice: 0 (e.g. Merrill Edge / IRA feeds)
+    expect(
+      resolveTotalCostBasis({
+        id: '6',
+        symbol: 'FXAIX',
+        description: 'Fidelity 500 Index Fund',
+        shares: 600.297,
+        marketValue: 152157.28,
+        costBasis: 239.32991,
+        purchasePrice: 0,
+        currency: 'USD',
+      })
+    ).toBe(143669.03);
+
+    // Fractional share total costBasis stays total
+    expect(
+      resolveTotalCostBasis({
+        id: '7',
+        symbol: 'SPYM',
+        description: 'SPDR Portfolio S&P 500 ETF',
+        shares: 0.67551,
+        marketValue: 58.06,
+        costBasis: 61.08,
+        purchasePrice: 0,
+        currency: 'USD',
+      })
+    ).toBe(61.08);
   });
 
   it('aggregates holdings across multiple accounts by symbol and computes accurate partial-basis gains', () => {
