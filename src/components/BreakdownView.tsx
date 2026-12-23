@@ -21,6 +21,7 @@ import {
   getMonthsForTimeframe,
   type TimeframeKey,
 } from '../lib/analytics';
+import { getBusinessCategoryIds } from '../lib/categories';
 import { formatCurrency, formatSignedCurrency } from '../lib/format';
 import { expandTransactionSplits } from '../lib/splits';
 import { SplitTransactionModal } from './SplitTransactionModal';
@@ -40,6 +41,7 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
 }) => {
   const [groupBy, setGroupBy] = useState<'category' | 'merchant'>('category');
   const [timeframe, setTimeframe] = useState<TimeframeKey>('this_month');
+  const [excludeBusiness, setExcludeBusiness] = useState(false);
   const [drilldownSort, setDrilldownSort] = useState<
     'date_desc' | 'date_asc' | 'amount_abs_desc' | 'amount_asc' | 'amount_desc'
   >('date_desc');
@@ -68,14 +70,24 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
     [splittingTxId, state.transactions]
   );
 
+  const excludedCategoryIds = useMemo(
+    () => (excludeBusiness ? getBusinessCategoryIds(state.categories) : undefined),
+    [excludeBusiness, state.categories]
+  );
+
+  const aggregationOptions = useMemo(
+    () => (excludedCategoryIds ? { excludeCategoryIds: excludedCategoryIds } : undefined),
+    [excludedCategoryIds]
+  );
+
   const categoryRows = useMemo(
-    () => aggregateByCategory(filteredTxs, state.categories, 'expense'),
-    [filteredTxs, state.categories]
+    () => aggregateByCategory(filteredTxs, state.categories, 'expense', aggregationOptions),
+    [filteredTxs, state.categories, aggregationOptions]
   );
 
   const merchantRows = useMemo(
-    () => aggregateByMerchant(filteredTxs, state.categories, 'expense'),
-    [filteredTxs, state.categories]
+    () => aggregateByMerchant(filteredTxs, state.categories, 'expense', aggregationOptions),
+    [filteredTxs, state.categories, aggregationOptions]
   );
 
   const grandTotal = useMemo(
@@ -89,9 +101,17 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
     [timeframe, filteredTxs]
   );
 
+  const budgetCategories = useMemo(
+    () =>
+      excludedCategoryIds
+        ? state.categories.filter((c) => !excludedCategoryIds.has(c.id))
+        : state.categories,
+    [state.categories, excludedCategoryIds]
+  );
+
   const totalBudget = useMemo(
-    () => computeTotalBudgetForTimeframe(state.categories, budgetMonths),
-    [state.categories, budgetMonths]
+    () => computeTotalBudgetForTimeframe(budgetCategories, budgetMonths),
+    [budgetCategories, budgetMonths]
   );
 
   const totalBudgetPct = totalBudget > 0 ? (grandTotal / totalBudget) * 100 : null;
@@ -192,6 +212,23 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
               <option value="12m">Last 12 Months</option>
               <option value="all">All Time</option>
             </select>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={excludeBusiness}
+              className={`filter-toggle${excludeBusiness ? ' active' : ''}`}
+              onClick={() => {
+                setExcludeBusiness((v) => !v);
+                setSelectedDrilldown(null);
+              }}
+              title="Exclude Business and Business Goods categories from spending totals"
+            >
+              <span className="toggle-switch-track" aria-hidden="true">
+                <span className="toggle-switch-thumb" />
+              </span>
+              <span>Exclude Business</span>
+            </button>
           </div>
         </div>
 

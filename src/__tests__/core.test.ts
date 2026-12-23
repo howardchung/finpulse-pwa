@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Account, PropertyValuation, Transaction } from '../types';
 import {
   DEFAULT_CATEGORIES,
+  getBusinessCategoryIds,
+  isBusinessCategory,
   isTransferTransaction,
   matchCategory,
   normalizeMerchant,
@@ -396,6 +398,47 @@ describe('Analytics & Net Worth', () => {
     expect(incomeByCat.find((r) => r.categoryId === 'salary')?.total).toBe(5000);
     expect(incomeByMerch.find((r) => r.merchant === 'Employer')?.total).toBe(5000);
     expect(incomeByMerch.find((r) => r.merchant === 'Store')).toBeUndefined();
+  });
+
+  it('excludes business categories from category and merchant aggregations including splits', () => {
+    const businessIds = getBusinessCategoryIds(DEFAULT_CATEGORIES);
+    expect(businessIds.has('business_fixed')).toBe(true);
+    expect(businessIds.has('business_nonfixed')).toBe(true);
+    expect(businessIds.has('shopping')).toBe(false);
+    expect(isBusinessCategory(DEFAULT_CATEGORIES.find((c) => c.id === 'business_fixed'))).toBe(true);
+    expect(isBusinessCategory(DEFAULT_CATEGORIES.find((c) => c.id === 'groceries'))).toBe(false);
+
+    const transactions: Transaction[] = [
+      makeTx('t1', -200, 'business_fixed', 'AWS'),
+      makeTx('t2', -150, 'business_nonfixed', 'Amazon'),
+      makeTx('t3', -80, 'shopping', 'Amazon'),
+      {
+        ...makeTx('t4', -120, 'uncategorized', 'Costco'),
+        splits: [
+          { id: 's1', amount: -70, categoryId: 'groceries', memo: 'Personal' },
+          { id: 's2', amount: -50, categoryId: 'business_nonfixed', memo: 'Office snacks' },
+        ],
+      },
+    ];
+
+    const byCat = aggregateByCategory(transactions, DEFAULT_CATEGORIES, 'expense', {
+      excludeCategoryIds: businessIds,
+    });
+    const byMerch = aggregateByMerchant(transactions, DEFAULT_CATEGORIES, 'expense', {
+      excludeCategoryIds: businessIds,
+    });
+
+    expect(byCat.find((r) => r.categoryId === 'business_fixed')).toBeUndefined();
+    expect(byCat.find((r) => r.categoryId === 'business_nonfixed')).toBeUndefined();
+    expect(byCat.find((r) => r.categoryId === 'shopping')?.total).toBe(80);
+    expect(byCat.find((r) => r.categoryId === 'groceries')?.total).toBe(70);
+    expect(byCat.reduce((s, r) => s + r.total, 0)).toBe(150);
+
+    expect(byMerch.find((r) => r.merchant === 'AWS')).toBeUndefined();
+    expect(byMerch.find((r) => r.merchant === 'Amazon')?.total).toBe(80);
+    expect(byMerch.find((r) => r.merchant === 'Amazon')?.primaryCategoryId).toBe('shopping');
+    expect(byMerch.find((r) => r.merchant === 'Costco')?.total).toBe(70);
+    expect(byMerch.reduce((s, r) => s + r.total, 0)).toBe(150);
   });
 
   it('computes month multipliers for all breakdown timeframes', () => {

@@ -263,6 +263,10 @@ export function summarizeCashFlow(
   };
 }
 
+export interface AggregationOptions {
+  excludeCategoryIds?: ReadonlySet<string>;
+}
+
 /**
  * Aggregates transactions by category for expenses or income. Refunds on
  * expense categories net against spend instead of being ignored or counted as
@@ -271,12 +275,15 @@ export function summarizeCashFlow(
 export function aggregateByCategory(
   transactions: Transaction[],
   categories: Category[],
-  mode: 'expense' | 'income' = 'expense'
+  mode: 'expense' | 'income' = 'expense',
+  options?: AggregationOptions
 ): CategoryAggregate[] {
   const catMap = new Map(categories.map((c) => [c.id, c]));
+  const excluded = options?.excludeCategoryIds;
   const groups = new Map<string, ExpandedTransaction[]>();
 
   for (const tx of expandTransactionSplits(transactions)) {
+    if (excluded?.has(tx.categoryId)) continue;
     const cat = catMap.get(tx.categoryId);
     if (flowAmount(tx, cat, mode) === null) continue;
 
@@ -330,12 +337,15 @@ export function aggregateByCategory(
 export function aggregateByMerchant(
   transactions: Transaction[],
   categories: Category[],
-  mode: 'expense' | 'income' = 'expense'
+  mode: 'expense' | 'income' = 'expense',
+  options?: AggregationOptions
 ): MerchantAggregate[] {
   const catMap = new Map(categories.map((c) => [c.id, c]));
+  const excluded = options?.excludeCategoryIds;
   const groups = new Map<string, ExpandedTransaction[]>();
 
   for (const tx of expandTransactionSplits(transactions)) {
+    if (excluded?.has(tx.categoryId)) continue;
     const cat = catMap.get(tx.categoryId);
     if (flowAmount(tx, cat, mode) === null) continue;
 

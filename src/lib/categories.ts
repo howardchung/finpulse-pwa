@@ -182,3 +182,21 @@ export function isTransferTransaction(
   }
   return catMap.get(tx.categoryId)?.kind === 'transfer';
 }
+
+/**
+ * Returns true when a category represents a business expense (e.g. Business, Business Goods).
+ */
+export function isBusinessCategory(
+  cat: Pick<Category, 'taxTag'> | undefined
+): boolean {
+  return cat?.taxTag === 'business_expense';
+}
+
+/**
+ * Returns the set of category IDs marked as business expenses.
+ */
+export function getBusinessCategoryIds(
+  categories: ReadonlyArray<Pick<Category, 'id' | 'taxTag'>>
+): Set<string> {
+  return new Set(categories.filter(isBusinessCategory).map((c) => c.id));
+}
