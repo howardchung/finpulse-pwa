@@ -8,10 +8,10 @@ export const DEFAULT_CATEGORIES: Category[] = [
   { id: 'other_income', name: 'Other Income', kind: 'income', color: '#22c55e' },
 
   // Expenses
-  { id: 'housing', name: 'Housing & Rent', kind: 'expense', color: '#6366f1', monthlyBudget: 2400 },
+  { id: 'housing', name: 'Housing', kind: 'expense', color: '#6366f1', monthlyBudget: 2400 },
   { id: 'groceries', name: 'Groceries', kind: 'expense', color: '#f59e0b', monthlyBudget: 650 },
   { id: 'dining', name: 'Dining', kind: 'expense', color: '#f97316', monthlyBudget: 400 },
-  { id: 'utilities', name: 'Utilities & Internet', kind: 'expense', color: '#3b82f6', monthlyBudget: 250 },
+  { id: 'utilities', name: 'Utilities', kind: 'expense', color: '#3b82f6', monthlyBudget: 250 },
   { id: 'transport', name: 'Transportation', kind: 'expense', color: '#8b5cf6', monthlyBudget: 300 },
   { id: 'healthcare', name: 'Healthcare', kind: 'expense', color: '#ec4899', monthlyBudget: 200 },
   { id: 'shopping', name: 'Shopping', kind: 'expense', color: '#e11d48', monthlyBudget: 450 },
@@ -19,7 +19,7 @@ export const DEFAULT_CATEGORIES: Category[] = [
   { id: 'travel', name: 'Travel', kind: 'expense', color: '#0ea5e9', monthlyBudget: 350 },
   { id: 'business_fixed', name: 'Business', kind: 'expense', color: '#0f766e', taxTag: 'business_expense' },
   { id: 'business_nonfixed', name: 'Business Goods', kind: 'expense', color: '#0891b2', taxTag: 'business_expense' },
-  { id: 'charity', name: 'Charity & Giving', kind: 'expense', color: '#84cc16', taxTag: 'charity' },
+  { id: 'charity', name: 'Charity', kind: 'expense', color: '#84cc16', taxTag: 'charity' },
   { id: 'uncategorized', name: 'Uncategorized', kind: 'expense', color: '#94a3b8' },
 
   // Transfers (excluded from income/spend totals)
