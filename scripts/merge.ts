@@ -74,11 +74,13 @@ export function mergeConflictingStates(
     if (other && acc.isManual && other.isManual) {
       accMap.set(acc.id, clientAcc || acc);
     } else {
-      // Preserve user's owner & type edits from client state
+      // Preserve user's owner, type & pretax edits from client state
+      const pretax = clientAcc?.pretax !== undefined ? clientAcc.pretax : acc.pretax;
       accMap.set(acc.id, {
         ...acc,
         type: clientAcc?.type || acc.type,
         owner: clientAcc?.owner || acc.owner,
+        ...(pretax !== undefined ? { pretax } : {}),
       });
     }
   }

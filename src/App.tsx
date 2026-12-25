@@ -488,6 +488,13 @@ export const App: React.FC = () => {
     }));
   };
 
+  const handleUpdateAccountPretax = (accountId: string, pretax: boolean) => {
+    setState((prev) => ({
+      ...prev,
+      accounts: prev.accounts.map((a) => (a.id === accountId ? { ...a, pretax } : a)),
+    }));
+  };
+
   // Adds a user to the persisted owners list (`owners` in user.json, via
   // extractUserState). Returns false for empty/reserved/duplicate names;
   // duplicates are matched case-insensitively against the default user and
@@ -946,6 +953,7 @@ export const App: React.FC = () => {
               onOpenSync={() => setShowSyncModal(true)}
               onUpdateAccountType={handleUpdateAccountType}
               onUpdateAccountOwner={handleUpdateAccountOwner}
+              onUpdateAccountPretax={handleUpdateAccountPretax}
               onAddOwner={handleAddOwner}
               onRenameDefaultOwner={handleRenameDefaultOwner}
               onDeleteOwner={handleDeleteOwner}

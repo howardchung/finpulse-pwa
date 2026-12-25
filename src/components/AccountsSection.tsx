@@ -30,6 +30,7 @@ interface AccountsSectionProps {
   selectedOwner: string;
   onUpdateAccountType: (accountId: string, type: AccountType) => void;
   onUpdateAccountOwner: (accountId: string, owner: string) => void;
+  onUpdateAccountPretax: (accountId: string, pretax: boolean) => void;
   onAddOwner: (name: string) => boolean;
   onRenameDefaultOwner: (name: string) => boolean;
   onDeleteOwner: (name: string) => boolean;
@@ -50,6 +51,7 @@ export const AccountsSection: React.FC<AccountsSectionProps> = ({
   selectedOwner,
   onUpdateAccountType,
   onUpdateAccountOwner,
+  onUpdateAccountPretax,
   onAddOwner,
   onRenameDefaultOwner,
   onDeleteOwner,
@@ -86,6 +88,7 @@ export const AccountsSection: React.FC<AccountsSectionProps> = ({
     selectedOwner === 'All' ? defaultOwnerName : selectedOwner
   );
   const [newAccBalance, setNewAccBalance] = useState('');
+  const [newAccPretax, setNewAccPretax] = useState(false);
 
   // King County property lookup form
   const [kcQuery, setKcQuery] = useState('');
@@ -117,10 +120,12 @@ export const AccountsSection: React.FC<AccountsSectionProps> = ({
       balance: signedBal,
       type: newAccType,
       owner: newAccOwner,
+      ...(newAccPretax ? { pretax: true } : {}),
     });
     setNewAccName('');
     setNewAccInst('');
     setNewAccBalance('');
+    setNewAccPretax(false);
     setShowAddAccount(false);
   };
 
@@ -694,6 +699,24 @@ export const AccountsSection: React.FC<AccountsSectionProps> = ({
                 required
               />
             </div>
+            <label
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 12.5,
+                cursor: 'pointer',
+                paddingBottom: 6,
+              }}
+              title="Exempt dividends and interest in this account from the federal tax estimator"
+            >
+              <input
+                type="checkbox"
+                checked={newAccPretax}
+                onChange={(e) => setNewAccPretax(e.target.checked)}
+              />
+              Pre-tax
+            </label>
             <button type="submit" className="btn btn-primary btn-sm">
               Add Account
             </button>
@@ -707,6 +730,7 @@ export const AccountsSection: React.FC<AccountsSectionProps> = ({
                 <th>Account / Property</th>
                 <th>Owner</th>
                 <th>Type</th>
+                <th>Tax</th>
                 <th className="text-right">Balance / Value</th>
                 <th />
               </tr>
@@ -729,6 +753,14 @@ export const AccountsSection: React.FC<AccountsSectionProps> = ({
                         ) : acc.isManual ? (
                           <span className="badge">Manual</span>
                         ) : null}
+                        {acc.pretax && (
+                          <span
+                            className="badge"
+                            title="Dividends & interest in this account are exempted from the federal tax estimator"
+                          >
+                            Pre-tax
+                          </span>
+                        )}
                         {holdings.length > 0 && (
                           <button
                             type="button"
@@ -785,6 +817,31 @@ export const AccountsSection: React.FC<AccountsSectionProps> = ({
                         <option value="loan">Loan / Mortgage</option>
                         <option value="other">Other</option>
                       </select>
+                    </td>
+                    <td>
+                      {acc.type === 'credit' || acc.type === 'loan' || acc.type === 'real_estate' ? (
+                        <span className="text-muted" style={{ fontSize: 12 }}>—</span>
+                      ) : (
+                        <label
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            fontSize: 12,
+                            cursor: 'pointer',
+                            whiteSpace: 'nowrap',
+                          }}
+                          title="Exempt dividends & interest in this account from the federal tax estimator"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={Boolean(acc.pretax)}
+                            onChange={(e) => onUpdateAccountPretax(acc.id, e.target.checked)}
+                            aria-label={`Pre-tax for ${acc.name}`}
+                          />
+                          Pre-tax
+                        </label>
+                      )}
                     </td>
                     <td
                       className={`text-right num ${isLiab ? 'text-rose' : 'text-emerald'}`}
@@ -861,7 +918,7 @@ export const AccountsSection: React.FC<AccountsSectionProps> = ({
                   </tr>
                   {isExpanded && (
                     <tr style={{ background: 'var(--surface-subtle)' }}>
-                      <td colSpan={5} style={{ padding: '10px 14px' }}>
+                      <td colSpan={6} style={{ padding: '10px 14px' }}>
                         <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 6 }}>
                           Holdings in {acc.name} ({holdings.length})
                         </div>

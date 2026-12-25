@@ -29,7 +29,7 @@ import {
 } from '../lib/tax';
 import { createDemoState } from '../lib/demoData';
 import { fetchServerState } from '../lib/storage';
-import { mergeSimpleFinPayload } from '../lib/simplefin';
+import { inferAccountPretax, mergeSimpleFinPayload } from '../lib/simplefin';
 import {
   clearCachedGitHubShas,
   DEFAULT_GITHUB_BRANCH,
@@ -758,6 +758,149 @@ describe('Federal Tax Estimator', () => {
     );
     expect(est.businessExpenses).toBe(2850);
     expect(est.selfEmploymentNet).toBe(17150);
+  });
+
+  it('exempts dividends and interest from pre-tax accounts in extractYtdTaxMetrics', () => {
+    const accounts: Account[] = [
+      {
+        id: 'acc_taxable',
+        name: 'Individual Brokerage',
+        institution: 'Vanguard',
+        currency: 'USD',
+        balance: 100000,
+        balanceDate: 1770000000,
+        type: 'investment',
+      },
+      {
+        id: 'acc_401k',
+        name: 'Fidelity 401(k)',
+        institution: 'Fidelity',
+        currency: 'USD',
+        balance: 250000,
+        balanceDate: 1770000000,
+        type: 'investment',
+        pretax: true,
+      },
+    ];
+
+    const txs: Transaction[] = [
+      {
+        id: 'div-taxable',
+        accountId: 'acc_taxable',
+        accountName: 'Individual Brokerage',
+        date: '2026-03-25',
+        timestamp: 1774396800,
+        amount: 450,
+        description: 'VANGUARD VTI DIVIDEND REINVEST',
+        payee: 'Vanguard',
+        merchant: 'Vanguard',
+        pending: false,
+        categoryId: 'investment_inc',
+      },
+      {
+        id: 'int-taxable',
+        accountId: 'acc_taxable',
+        accountName: 'Individual Brokerage',
+        date: '2026-03-28',
+        timestamp: 1774656000,
+        amount: 120,
+        description: 'VMFXX INTEREST EARNED',
+        payee: 'Vanguard',
+        merchant: 'Vanguard',
+        pending: false,
+        categoryId: 'investment_inc',
+      },
+      {
+        id: 'div-401k',
+        accountId: 'acc_401k',
+        accountName: 'Fidelity 401(k)',
+        date: '2026-03-25',
+        timestamp: 1774396800,
+        amount: 1800,
+        description: 'FXAIX DIVIDEND REINVEST',
+        payee: 'Fidelity',
+        merchant: 'Fidelity',
+        pending: false,
+        categoryId: 'investment_inc',
+      },
+      {
+        id: 'int-401k',
+        accountId: 'acc_401k',
+        accountName: 'Fidelity 401(k)',
+        date: '2026-03-28',
+        timestamp: 1774656000,
+        amount: 85,
+        description: 'MONEY MARKET INTEREST',
+        payee: 'Fidelity',
+        merchant: 'Fidelity',
+        pending: false,
+        categoryId: 'investment_inc',
+      },
+    ];
+
+    const ytd = extractYtdTaxMetrics(txs, DEFAULT_CATEGORIES, 2026, accounts);
+    expect(ytd.qualifiedDividends).toBe(450);
+    expect(ytd.investmentIncome).toBe(120);
+    expect(ytd.exemptInvestmentIncome).toBe(1885);
+
+    const est = calculateFederalTax(
+      {
+        ...DEFAULT_TAX_CONFIG,
+        taxYear: 2026,
+        filingStatus: 'single',
+        useTrackedIncome: true,
+        annualizeYtd: false,
+      },
+      ytd
+    );
+    expect(est.qualifiedDividends).toBe(450);
+    expect(est.investmentIncome).toBe(120);
+  });
+
+  it('infers pretax flag from account names and preserves explicit user overrides across state split/compose', () => {
+    expect(inferAccountPretax({ name: 'Fidelity 401(k)' })).toBe(true);
+    expect(inferAccountPretax({ name: 'Vanguard Rollover IRA' })).toBe(true);
+    expect(inferAccountPretax({ name: 'Roth IRA' })).toBe(true);
+    expect(inferAccountPretax({ name: 'Lively HSA' })).toBe(true);
+    expect(inferAccountPretax({ name: '529 College Savings' })).toBe(true);
+    expect(inferAccountPretax({ name: 'Individual Brokerage' })).toBe(false);
+    expect(inferAccountPretax({ name: 'Everyday Checking' })).toBe(false);
+
+    const demo = createDemoState(new Date(2026, 5, 15));
+    const brokerageId = demo.accounts.find((a) => a.type === 'investment')!.id;
+    const iraAcc: Account = {
+      id: 'sf_ira_99',
+      name: 'Vanguard Traditional IRA',
+      institution: 'Vanguard',
+      currency: 'USD',
+      balance: 85000,
+      balanceDate: 1770000000,
+      type: 'investment',
+    };
+
+    // Auto-infers pretax on IRA when no override is set
+    const synced = extractSyncedState({ ...demo, accounts: [...demo.accounts, iraAcc] });
+    const baseUser = extractUserState(demo);
+    const composedAuto = composeAppState(synced, baseUser);
+    expect(composedAuto.accounts.find((a) => a.id === 'sf_ira_99')?.pretax).toBe(true);
+    expect(composedAuto.accounts.find((a) => a.id === brokerageId)?.pretax).toBeUndefined();
+
+    // Explicit user overrides: mark brokerage as pretax: true and override IRA to pretax: false
+    const editedState = {
+      ...composedAuto,
+      accounts: composedAuto.accounts.map((a) => {
+        if (a.id === brokerageId) return { ...a, pretax: true };
+        if (a.id === 'sf_ira_99') return { ...a, pretax: false };
+        return a;
+      }),
+    };
+    const editedUser = extractUserState(editedState);
+    expect(editedUser.accountOverrides[brokerageId].pretax).toBe(true);
+    expect(editedUser.accountOverrides['sf_ira_99'].pretax).toBe(false);
+
+    const recomposed = composeAppState(synced, editedUser);
+    expect(recomposed.accounts.find((a) => a.id === brokerageId)?.pretax).toBe(true);
+    expect(recomposed.accounts.find((a) => a.id === 'sf_ira_99')?.pretax).toBe(false);
   });
 
   it('syncs built-in category metadata from DEFAULT_CATEGORIES while preserving budgets and custom categories', () => {

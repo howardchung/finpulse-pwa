@@ -1,4 +1,4 @@
-import type { Category, FilingStatus, TaxConfig, Transaction } from '../types';
+import type { Account, Category, FilingStatus, TaxConfig, Transaction } from '../types';
 import rawTaxParams from '../data/federal-tax-params.json';
 import { expandTransactionSplits } from './splits';
 
@@ -86,6 +86,7 @@ export interface YtdTaxMetrics {
   businessExpenses: number;
   investmentIncome: number; // Ordinary interest & non-qualified dividends
   qualifiedDividends: number; // Detected dividend distributions
+  exemptInvestmentIncome: number; // Dividends & interest in pre-tax / tax-advantaged accounts (exempt)
   otherIncome: number;
   charityDonations: number;
   monthsObserved: number;
@@ -173,9 +174,13 @@ export const DEFAULT_TAX_CONFIG: TaxConfig = {
 export function extractYtdTaxMetrics(
   transactions: Transaction[],
   categories: Category[],
-  taxYear: number
+  taxYear: number,
+  accounts?: Account[]
 ): YtdTaxMetrics {
   const catMap = new Map(categories.map((c) => [c.id, c]));
+  const pretaxAccountIds = new Set(
+    (accounts || []).filter((a) => a.pretax).map((a) => a.id)
+  );
   const yearPrefix = `${taxYear}-`;
   const yearTxs = expandTransactionSplits(transactions).filter((t) =>
     t.date.startsWith(yearPrefix)
@@ -186,6 +191,7 @@ export function extractYtdTaxMetrics(
   let businessExpenses = 0;
   let investmentIncome = 0;
   let qualifiedDividends = 0;
+  let exemptInvestmentIncome = 0;
   let otherIncome = 0;
   let charityDonations = 0;
 
@@ -201,6 +207,10 @@ export function extractYtdTaxMetrics(
     } else if (cat.taxTag === '1099' && tx.amount > 0) {
       freelanceIncome += tx.amount;
     } else if (cat.taxTag === 'investment' && tx.amount > 0) {
+      if (pretaxAccountIds.has(tx.accountId)) {
+        exemptInvestmentIncome += tx.amount;
+        continue;
+      }
       const text = `${tx.description} ${tx.payee} ${tx.merchant}`.toLowerCase();
       if (/\b(div|dividend|reinvest)\b/i.test(text)) {
         qualifiedDividends += tx.amount;
@@ -225,6 +235,7 @@ export function extractYtdTaxMetrics(
     businessExpenses,
     investmentIncome,
     qualifiedDividends,
+    exemptInvestmentIncome,
     otherIncome,
     charityDonations,
     monthsObserved,

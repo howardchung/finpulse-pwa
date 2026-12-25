@@ -14,6 +14,7 @@ import { DEFAULT_CATEGORIES, matchCategory, syncDefaultCategories } from './cate
 import { DEFAULT_TAX_CONFIG } from './tax';
 import { applyPropertyValuation } from './property';
 import { applyTransactionSplits, extractTransactionSplits, isTransactionSplit } from './splits';
+import { inferAccountPretax } from './simplefin';
 
 /**
  * The default user: always present, always first (hence the fallback owner
@@ -325,6 +326,7 @@ export function extractUserState(state: AppState): UserState {
       accountOverrides[acc.id] = {
         type: acc.type,
         owner: acc.owner || resolveDefaultOwnerName(state),
+        ...(acc.pretax !== undefined ? { pretax: acc.pretax } : {}),
       };
     }
   }
@@ -577,10 +579,17 @@ export function composeAppState(
     .filter((a) => !a.isManual)
     .map((acc) => {
       const ov = accountOverrides[acc.id];
+      const pretax =
+        ov?.pretax !== undefined
+          ? ov.pretax
+          : acc.pretax !== undefined
+          ? acc.pretax
+          : inferAccountPretax(acc) || undefined;
       return {
         ...acc,
         type: ov?.type || acc.type,
         owner: normalizeSyncedOwner(ov?.owner || acc.owner, resolvedOwners),
+        ...(pretax !== undefined ? { pretax } : {}),
         isManual: false,
       };
     });
@@ -588,9 +597,12 @@ export function composeAppState(
   const manualAccounts: Account[] = (user.manualAccounts || []).map((acc) => {
     const valuation = (synced.propertyValues || {})[acc.id];
     const valued = valuation ? applyPropertyValuation(acc, valuation) : acc;
+    const pretax =
+      valued.pretax !== undefined ? valued.pretax : inferAccountPretax(valued) || undefined;
     return {
       ...valued,
       owner: normalizeSyncedOwner(valued.owner, resolvedOwners),
+      ...(pretax !== undefined ? { pretax } : {}),
       isManual: true,
     };
   });

@@ -34,6 +34,7 @@ interface DashboardViewProps {
   onOpenSync: () => void;
   onUpdateAccountType: (accountId: string, type: AccountType) => void;
   onUpdateAccountOwner: (accountId: string, owner: string) => void;
+  onUpdateAccountPretax: (accountId: string, pretax: boolean) => void;
   onAddOwner: (name: string) => boolean;
   onRenameDefaultOwner: (name: string) => boolean;
   onDeleteOwner: (name: string) => boolean;
@@ -54,6 +55,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenSync,
   onUpdateAccountType,
   onUpdateAccountOwner,
+  onUpdateAccountPretax,
   onAddOwner,
   onRenameDefaultOwner,
   onDeleteOwner,
@@ -409,6 +411,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         onOpenSync={onOpenSync}
         onUpdateAccountType={onUpdateAccountType}
         onUpdateAccountOwner={onUpdateAccountOwner}
+        onUpdateAccountPretax={onUpdateAccountPretax}
         onAddOwner={onAddOwner}
         onRenameDefaultOwner={onRenameDefaultOwner}
         onDeleteOwner={onDeleteOwner}

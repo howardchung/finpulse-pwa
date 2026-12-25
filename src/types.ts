@@ -115,6 +115,8 @@ export interface Account {
   balanceDate: number;
   type: AccountType;
   owner?: string;
+  /** True for pre-tax / tax-advantaged accounts (e.g. 401(k), IRA, Roth, HSA, 529) whose dividends/interest are exempt from current federal income tax. */
+  pretax?: boolean;
   isManual?: boolean;
   propertyMeta?: PropertyMeta;
   holdings?: Holding[];
@@ -228,6 +230,7 @@ export interface TaxConfig {
 export interface AccountOverride {
   type?: AccountType;
   owner?: string;
+  pretax?: boolean;
 }
 
 /**

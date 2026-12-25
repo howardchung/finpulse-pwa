@@ -59,6 +59,13 @@ export function parseSimpleFinHoldings(
   return parsed;
 }
 
+export function inferAccountPretax(account: { name?: string }): boolean {
+  const name = account.name || '';
+  return /\b(401\(?k\)?|403\(?b\)?|457\(?b\)?|ira|roth|sep|simple\s+ira|hsa|529|tsp|retirement|pension|pre-?tax)\b/i.test(
+    name
+  );
+}
+
 export function inferAccountType(sfAccount: SimpleFinAccount): AccountType {
   const name = `${sfAccount.name || ''} ${sfAccount.org?.name || ''}`.toLowerCase();
   const bal = Number(sfAccount.balance || 0);
@@ -112,6 +119,9 @@ export function mergeSimpleFinPayload(
 
     const holdings = parseSimpleFinHoldings(sfAcc.holdings, sfAcc.id, sfAcc.currency || 'USD');
 
+    const inferredPretax = inferAccountPretax(sfAcc);
+    const pretax = existing?.pretax !== undefined ? existing.pretax : inferredPretax || undefined;
+
     return {
       id: sfAcc.id,
       name: sfAcc.name || 'Unnamed Account',
@@ -125,6 +135,7 @@ export function mergeSimpleFinPayload(
       balanceDate: sfAcc['balance-date'] || Math.floor(Date.now() / 1000),
       type: existing?.type || inferAccountType(sfAcc),
       owner: existing?.owner || 'Default',
+      ...(pretax !== undefined ? { pretax } : {}),
       isManual: false,
       ...(holdings ? { holdings } : {}),
     };

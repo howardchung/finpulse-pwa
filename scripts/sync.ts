@@ -179,6 +179,7 @@ export interface PersistedAccount {
   balanceDate: number;
   type: string;
   owner?: string;
+  pretax?: boolean;
   isManual?: boolean;
   propertyMeta?: PropertyMetaLike;
   holdings?: PersistedHolding[];
@@ -224,6 +225,7 @@ export interface PersistedSnapshot {
 export interface PersistedAccountOverride {
   type?: string;
   owner?: string;
+  pretax?: boolean;
 }
 
 export interface PersistedSyncedState {
@@ -997,6 +999,11 @@ export function mergeSimpleFinIntoSyncedState(
       // in-file owner carried over from the previous combined state.
       // References to non-resolved owners normalize to the default owner.
       owner: normalizeOwner(accountOverrides[sfAcc.id]?.owner || existing?.owner),
+      ...(accountOverrides[sfAcc.id]?.pretax !== undefined
+        ? { pretax: accountOverrides[sfAcc.id].pretax }
+        : existing?.pretax !== undefined
+        ? { pretax: existing.pretax }
+        : {}),
       isManual: false,
       ...(holdings ? { holdings } : {}),
     };

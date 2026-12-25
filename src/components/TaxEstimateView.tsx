@@ -33,8 +33,8 @@ export const TaxEstimateView: React.FC<TaxEstimateViewProps> = ({
   const [showOrdinaryDetail, setShowOrdinaryDetail] = useState(false);
 
   const ytd = useMemo(
-    () => extractYtdTaxMetrics(state.transactions, state.categories, cfg.taxYear),
-    [state.transactions, state.categories, cfg.taxYear]
+    () => extractYtdTaxMetrics(state.transactions, state.categories, cfg.taxYear, state.accounts),
+    [state.transactions, state.categories, cfg.taxYear, state.accounts]
   );
 
   const est = useMemo(() => calculateFederalTax(cfg, ytd), [cfg, ytd]);
@@ -165,6 +165,11 @@ export const TaxEstimateView: React.FC<TaxEstimateViewProps> = ({
                   />
                   Annualize YTD income to full 12-month projection (×{ytd.annualizationFactor.toFixed(2)})
                 </label>
+              )}
+              {cfg.useTrackedIncome && ytd.exemptInvestmentIncome > 0 && (
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', paddingLeft: 22 }}>
+                  Exempted <strong className="num">{formatCurrency(ytd.exemptInvestmentIncome)}</strong> YTD in dividends/interest from pre-tax accounts.
+                </div>
               )}
             </div>
 
