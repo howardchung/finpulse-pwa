@@ -21,7 +21,15 @@ import {
   computeMonthlyCashFlow,
   type Sp500Point,
 } from '../lib/analytics';
-import { formatCurrency, formatPercent, formatSignedCurrency } from '../lib/format';
+import {
+  formatChartDateLabel,
+  formatChartMonthDay,
+  formatChartMonthYear,
+  formatCurrency,
+  formatPercent,
+  formatSignedCurrency,
+  parseIsoDateLocal,
+} from '../lib/format';
 import { fetchSp500YtdFromGitHub } from '../lib/storage';
 import { projectNetWorth, type NetWorthProjectionConfig } from '../lib/projection';
 import { HoldingsSection } from './HoldingsSection';
@@ -233,9 +241,19 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
   const relativeToSp500 =
     sp500 !== null ? Math.round((invYtd.ytdReturnPct - sp500.ytdReturnPct) * 100) / 100 : null;
 
+  const invYtdChartData = useMemo(
+    () => invYtd.series.map((p) => ({ ...p, time: parseIsoDateLocal(p.date) })),
+    [invYtd.series]
+  );
+
   const series = useMemo(
     () => buildNetWorthSeries(state.snapshots, rangeMonths, new Date(), selectedOwner),
     [state.snapshots, rangeMonths, selectedOwner]
+  );
+
+  const chartData = useMemo(
+    () => series.map((s) => ({ ...s, time: parseIsoDateLocal(s.date) })),
+    [series]
   );
 
   const change = useMemo(() => {
@@ -391,7 +409,7 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
 
         <div style={{ width: '100%', height: 320 }}>
           <ResponsiveContainer>
-            <AreaChart data={series}>
+            <AreaChart data={chartData}>
               <defs>
                 <linearGradient id="nwGrad" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="5%" stopColor="#4f46e5" stopOpacity={0.25} />
@@ -400,8 +418,11 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
               </defs>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
               <XAxis
-                dataKey="date"
-                tickFormatter={(v) => v.slice(5, 7) + '/' + v.slice(2, 4)}
+                dataKey="time"
+                type="number"
+                scale="time"
+                domain={['dataMin', 'dataMax']}
+                tickFormatter={(v) => formatChartMonthYear(Number(v))}
                 tick={{ fontSize: 12, fill: '#64748b' }}
               />
               <YAxis
@@ -409,7 +430,10 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
                 tick={{ fontSize: 12, fill: '#64748b' }}
                 width={58}
               />
-              <Tooltip formatter={(val) => formatCurrency(Number(val))} />
+              <Tooltip
+                labelFormatter={(v) => formatChartDateLabel(Number(v))}
+                formatter={(val) => formatCurrency(Number(val))}
+              />
               <Area
                 type="monotone"
                 dataKey="netWorth"
@@ -573,11 +597,14 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
 
         <div style={{ width: '100%', height: 260 }}>
           <ResponsiveContainer>
-            <LineChart data={invYtd.series}>
+            <LineChart data={invYtdChartData}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
               <XAxis
-                dataKey="date"
-                tickFormatter={(v) => v.slice(5, 7) + '/' + v.slice(8, 10)}
+                dataKey="time"
+                type="number"
+                scale="time"
+                domain={['dataMin', 'dataMax']}
+                tickFormatter={(v) => formatChartMonthDay(Number(v))}
                 tick={{ fontSize: 11, fill: '#64748b' }}
               />
               <YAxis
@@ -587,6 +614,7 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
               />
               <ReferenceLine y={0} stroke="#cbd5e1" />
               <Tooltip
+                labelFormatter={(v) => formatChartDateLabel(Number(v))}
                 formatter={(val, name) => [
                   `${Number(val) >= 0 ? '+' : ''}${Number(val).toFixed(2)}%`,
                   name,

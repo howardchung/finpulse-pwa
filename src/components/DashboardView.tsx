@@ -20,7 +20,14 @@ import {
   filterTransactionsByTimeframe,
   summarizeCashFlow,
 } from '../lib/analytics';
-import { formatCurrency, formatPercent, formatSignedCurrency } from '../lib/format';
+import {
+  formatChartDateLabel,
+  formatChartMonthYear,
+  formatCurrency,
+  formatPercent,
+  formatSignedCurrency,
+  parseIsoDateLocal,
+} from '../lib/format';
 import { isTransactionSplit } from '../lib/splits';
 import { AccountsSection } from './AccountsSection';
 import { resolveDefaultOwnerName } from '../lib/stateSplit';
@@ -68,6 +75,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const nwSeries = useMemo(
     () => buildNetWorthSeries(state.snapshots, 12, new Date(), selectedOwner),
     [state.snapshots, selectedOwner]
+  );
+
+  const nwChartData = useMemo(
+    () => nwSeries.map((s) => ({ ...s, time: parseIsoDateLocal(s.date) })),
+    [nwSeries]
   );
 
   // Snapshots are recorded daily, so compare the current net worth against
@@ -220,7 +232,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <div style={{ width: '100%', height: 220 }}>
             <ResponsiveContainer>
-              <AreaChart data={nwSeries}>
+              <AreaChart data={nwChartData}>
                 <defs>
                   <linearGradient id="nwGrad" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor="#4f46e5" stopOpacity={0.25} />
@@ -228,9 +240,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                <XAxis dataKey="date" tickFormatter={(v) => v.slice(5, 7) + '/' + v.slice(2, 4)} tick={{ fontSize: 11, fill: '#64748b' }} />
+                <XAxis
+                  dataKey="time"
+                  type="number"
+                  scale="time"
+                  domain={['dataMin', 'dataMax']}
+                  tickFormatter={(v) => formatChartMonthYear(Number(v))}
+                  tick={{ fontSize: 11, fill: '#64748b' }}
+                />
                 <YAxis tickFormatter={(v) => `$${Math.round(v / 1000)}k`} tick={{ fontSize: 11, fill: '#64748b' }} width={52} />
-                <Tooltip formatter={(val) => formatCurrency(Number(val))} />
+                <Tooltip
+                  labelFormatter={(v) => formatChartDateLabel(Number(v))}
+                  formatter={(val) => formatCurrency(Number(val))}
+                />
                 <Area type="monotone" dataKey="netWorth" name="Net Worth" stroke="#4f46e5" strokeWidth={2.5} fill="url(#nwGrad)" />
               </AreaChart>
             </ResponsiveContainer>

@@ -38,3 +38,29 @@ export function formatRelativeTime(timestampMs: number | null): string {
     day: 'numeric',
   });
 }
+
+/**
+ * Parses a YYYY-MM-DD string into a local-midnight Unix timestamp (ms)
+ * so chart time axes don't shift dates due to UTC conversion.
+ */
+export function parseIsoDateLocal(date: string): number {
+  const [y, m, d] = date.split('-').map(Number);
+  return new Date(y, m - 1, d).getTime();
+}
+
+export function formatChartMonthYear(timestampMs: number): string {
+  const d = new Date(timestampMs);
+  return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getFullYear()).slice(2)}`;
+}
+
+export function formatChartMonthDay(timestampMs: number): string {
+  const d = new Date(timestampMs);
+  return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+}
+
+export function formatChartDateLabel(timestampMs: number): string {
+  const d = new Date(timestampMs);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate()
+  ).padStart(2, '0')}`;
+}
