@@ -1,10 +1,7 @@
 import { createGitHubStore } from './githubStore.js';
 import {
-  mergePersistedSyncedStates,
   resolvePersistedOwners,
   summaryFileForOwner,
-  syncedFileForOwner,
-  type PersistedOwnerSyncedPart,
   type PersistedSyncedState,
   type PersistedUserState,
 } from './sync.js';
@@ -17,9 +14,7 @@ const DATA_DIR = 'finpulse-pwa';
 
 /**
  * Hourly GitHub Actions summary runner:
- * 1. Pulls `user.json` and `synced.json` from `finpulse-pwa/` in the data repo
- *    (falling back to merging legacy per-owner `synced-<owner>.json` files if
- *    `synced.json` does not exist yet).
+ * 1. Pulls `user.json` and `synced.json` from `finpulse-pwa/` in the data repo.
  * 2. Rebuilds each owner's pre-composed `summary-<owner>.json` payload
  *    (replaying account overrides, property valuations, categorization rules,
  *    overrides, and splits).
@@ -47,40 +42,17 @@ async function main(): Promise<void> {
     : null;
 
   const owners = resolvePersistedOwners(userHint);
-  let mergedSynced: PersistedSyncedState | null = pulledSynced?.state
+  const synced: PersistedSyncedState | null = pulledSynced?.state
     ? (pulledSynced.state as unknown as PersistedSyncedState)
     : null;
 
-  if (!mergedSynced) {
-    console.log(
-      `[Summary] ${syncedPath} not found; checking legacy per-owner files for: ${owners.join(', ')}...`
-    );
-    const partPulls = await Promise.all(
-      owners.map((owner) =>
-        createGitHubStore({
-          repo,
-          token,
-          filePath: dataPath(syncedFileForOwner(owner, owners)),
-        }).pull()
-      )
-    );
-    const parts: PersistedOwnerSyncedPart[] = owners.flatMap((owner, i) =>
-      partPulls[i]?.state
-        ? [{ owner, state: partPulls[i]!.state as unknown as PersistedSyncedState }]
-        : []
-    );
-    if (parts.length > 0) {
-      mergedSynced = mergePersistedSyncedStates(parts);
-    }
-  }
-
-  if (!mergedSynced) {
-    console.log('[Summary] No synced state files found; skipping summary generation.');
+  if (!synced) {
+    console.log(`[Summary] ${syncedPath} not found; skipping summary generation.`);
     return;
   }
 
   for (const owner of owners) {
-    const summary = buildOwnerSummaryFromPersistedState(mergedSynced, userHint, owner);
+    const summary = buildOwnerSummaryFromPersistedState(synced, userHint, owner);
     const summaryPath = dataPath(summaryFileForOwner(owner));
     const summaryStore = createGitHubStore({ repo, token, filePath: summaryPath });
 

@@ -342,9 +342,8 @@ export function splitPersistedPendingTransactions(
 
 /**
  * The default user: always present, always first (hence the fallback owner
- * for anything without a recognized owner), with its own per-owner synced
- * file (`synced-default.json`). Additional/future owners must be listed
- * explicitly in `user.json`'s `owners` (see `resolvePersistedOwners`).
+ * for anything without a recognized owner). Additional/future owners must be
+ * listed explicitly in `user.json`'s `owners` (see `resolvePersistedOwners`).
  * Mirrors `DEFAULT_OWNER`/`DEFAULT_OWNERS` in `src/lib/stateSplit.ts`.
  */
 export const DEFAULT_OWNER = 'Default';
@@ -358,24 +357,6 @@ export function slugifyOwner(owner: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
   return slug || 'owner';
-}
-
-/** Stable filename for the default user's synced data, regardless of its display name. */
-export const SYNCED_DEFAULT_FILE = 'synced-default.json';
-
-/**
- * Per-owner synced data file on the GitHub `data` branch. The default user
- * (first in the resolved owners list) always uses the stable
- * `synced-default.json` filename so renaming the default user never moves
- * data between files; other owners use `synced-<slug>.json`. Without the
- * owners list this falls back to the slug form for the given owner.
- */
-export function syncedFileForOwner(owner: string, owners?: readonly string[]): string {
-  const defaultName = owners?.[0];
-  if (defaultName && owner.trim().toLowerCase() === defaultName.trim().toLowerCase()) {
-    return SYNCED_DEFAULT_FILE;
-  }
-  return `synced-${slugifyOwner(owner)}.json`;
 }
 
 /**
@@ -434,154 +415,6 @@ export function normalizePersistedOwner(
 ): string {
   const trimmed = owner?.trim();
   return trimmed && owners.includes(trimmed) ? trimmed : owners[0] || DEFAULT_OWNER;
-}
-
-export interface PersistedOwnerSyncedPart {
-  owner: string;
-  state: PersistedSyncedState;
-}
-
-/**
- * Partitions one combined synced state into per-owner parts (one
- * `synced-<owner>.json` file each), based on ownership recorded in
- * `user.json`. Synced accounts are by `accountOverrides[accountId].owner`
- * (falling back to a legacy in-file `owner`, then the default owner);
- * transactions follow their account; snapshots follow their own `owner`
- * (legacy household snapshots with no owner stay ownerless in the default
- * owner's part); King County `propertyValues` follow the manual account's
- * owner in `user.json`. Account copies have `owner` stripped. Every resolved
- * owner gets a part, even when empty, so a future owner's file is created on
- * the next refresh after they are added to `user.json`.
- */
-export function splitPersistedSyncedState(
-  synced: PersistedSyncedState,
-  userHint?: Pick<PersistedUserState, 'owners' | 'accountOverrides' | 'manualAccounts'> | null
-): PersistedOwnerSyncedPart[] {
-  const syncedAccounts = (synced.accounts || []).filter((a) => !a.isManual);
-  const owners = resolvePersistedOwners(userHint);
-  const defaultOwner = owners[0] || DEFAULT_OWNER;
-  const normalizeOwner = (owner?: string | null) => normalizePersistedOwner(owner, owners);
-
-  const partsByOwner = new Map<string, PersistedSyncedState>();
-  const partFor = (owner: string): PersistedSyncedState => {
-    let part = partsByOwner.get(owner);
-    if (!part) {
-      part = {
-        version: synced.version || 1,
-        revision: synced.revision,
-        demoMode: Boolean(synced.demoMode),
-        lastSyncedAt: synced.lastSyncedAt ?? null,
-        syncErrors: [...(synced.syncErrors || [])],
-        accounts: [],
-        transactions: [],
-        pendingTransactions: [],
-        snapshots: [],
-        propertyValues: {},
-      };
-      partsByOwner.set(owner, part);
-    }
-    return part;
-  };
-  owners.forEach((owner) => partFor(owner));
-
-  const ownerByAccountId = new Map<string, string>();
-  for (const acc of syncedAccounts) {
-    // Owners not in the resolved list (e.g. legacy Howard/Casey references in
-    // overrides or in-file owners) normalize to the default owner.
-    const owner = normalizeOwner(userHint?.accountOverrides?.[acc.id]?.owner || acc.owner);
-    ownerByAccountId.set(acc.id, owner);
-    const copy = { ...acc };
-    delete copy.owner;
-    partFor(owner).accounts.push(copy);
-  }
-
-  const ownerForTx = (tx: PersistedTransaction): string =>
-    ownerByAccountId.get(tx.accountId) || defaultOwner;
-  for (const tx of synced.transactions || []) {
-    partFor(ownerForTx(tx)).transactions.push({ ...tx });
-  }
-  for (const tx of synced.pendingTransactions || []) {
-    partFor(ownerForTx(tx)).pendingTransactions!.push({ ...tx });
-  }
-
-  for (const snap of synced.snapshots || []) {
-    // Partitioned by (normalized) owner; the snapshot's own `owner` field is
-    // preserved so historical per-owner series still sum correctly in "All".
-    partFor(normalizeOwner(snap.owner)).snapshots.push({ ...snap });
-  }
-
-  const ownerByManualId = new Map<string, string>();
-  for (const acc of userHint?.manualAccounts || []) {
-    ownerByManualId.set(acc.id, normalizeOwner(acc.owner));
-  }
-  for (const [accountId, valuation] of Object.entries(synced.propertyValues || {})) {
-    partFor(ownerByManualId.get(accountId) || defaultOwner).propertyValues![accountId] =
-      valuation;
-  }
-
-  return owners.map((owner) => ({ owner, state: partsByOwner.get(owner)! }));
-}
-
-/**
- * Merges per-owner synced parts back into one combined synced state.
- * Accounts that carry no `owner` (the normal case for per-owner files) are
- * assigned their file's owner; an explicit in-file `owner` (legacy files) is
- * kept.
- */
-export function mergePersistedSyncedStates(
-  parts: PersistedOwnerSyncedPart[]
-): PersistedSyncedState {
-  const accounts: PersistedAccount[] = [];
-  const seenAccounts = new Set<string>();
-  const transactions: PersistedTransaction[] = [];
-  const seenTxs = new Set<string>();
-  const pendingTransactions: PersistedTransaction[] = [];
-  const seenPending = new Set<string>();
-  const snapshots: PersistedSnapshot[] = [];
-  const propertyValues: PersistedSyncedState['propertyValues'] = {};
-  const syncErrors: string[] = [];
-  let version = 1;
-  let lastSyncedAt: number | null = null;
-
-  for (const part of parts) {
-    const s = part.state;
-    version = Math.max(version, s.version || 1);
-    if (typeof s.lastSyncedAt === 'number') {
-      lastSyncedAt = Math.max(lastSyncedAt ?? 0, s.lastSyncedAt);
-    }
-    for (const err of s.syncErrors || []) {
-      if (!syncErrors.includes(err)) syncErrors.push(err);
-    }
-    for (const acc of s.accounts || []) {
-      if (seenAccounts.has(acc.id)) continue;
-      seenAccounts.add(acc.id);
-      accounts.push(acc.owner ? { ...acc } : { ...acc, owner: part.owner });
-    }
-    for (const tx of s.transactions || []) {
-      if (seenTxs.has(tx.id)) continue;
-      seenTxs.add(tx.id);
-      transactions.push(tx);
-    }
-    for (const tx of s.pendingTransactions || []) {
-      if (seenPending.has(tx.id)) continue;
-      seenPending.add(tx.id);
-      pendingTransactions.push(tx);
-    }
-    snapshots.push(...(s.snapshots || []));
-    Object.assign(propertyValues, s.propertyValues || {});
-  }
-
-  return {
-    version,
-    demoMode: parts.some((p) => p.state.demoMode),
-    lastSyncedAt,
-    syncErrors,
-    accounts,
-    transactions,
-    pendingTransactions,
-    snapshots,
-    propertyValues,
-  };
 }
 
 /**
@@ -953,9 +786,7 @@ export interface SplitSyncResult extends BackgroundSyncResult {
 }
 
 /**
- * Merges a SimpleFIN payload into a combined `PersistedSyncedState` (the
- * in-memory union of the per-owner `synced-<owner>.json` files; callers split
- * the result back per owner with `splitPersistedSyncedState`), using
+ * Merges a SimpleFIN payload into `PersistedSyncedState` (`synced.json`), using
  * read-only `userHint` (`user.json`) for manual accounts, custom account
  * types, and account ownership when computing today's Net Worth snapshot.
  * Pending transactions are filtered out of `transactions` and stored in the

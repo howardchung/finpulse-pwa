@@ -339,7 +339,7 @@ export function buildOwnerSummaryFromPersistedState(
 /**
  * Returns true if two summary payloads are identical apart from `generatedAt`.
  * Used by the hourly summary job to avoid pushing no-op commits when neither
- * `user.json` nor `synced-<owner>.json` has changed.
+ * `user.json` nor `synced.json` has changed.
  */
 export function isSummaryUnchanged(
   existing: Record<string, unknown> | null | undefined,

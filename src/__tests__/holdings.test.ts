@@ -11,15 +11,11 @@ import {
   composeAppState,
   extractSyncedState,
   extractUserState,
-  mergeSyncedStates,
-  splitSyncedState,
 } from '../lib/stateSplit';
 import {
-  mergePersistedSyncedStates,
   mergeSimpleFinIntoSyncedState,
   mergeSimpleFinPayloadOnServer,
   parseSimpleFinHoldingsServer,
-  splitPersistedSyncedState,
   type PersistedSyncedState,
 } from '../../scripts/sync';
 
@@ -175,28 +171,18 @@ describe('SimpleFIN holdings parsing & persistence', () => {
       userHint
     );
 
-    // Split into per-owner synced files and merge back
-    const parts = splitPersistedSyncedState(synced, userHint);
-    const bobPart = parts.find((p) => p.owner === 'Bob');
-    const alicePart = parts.find((p) => p.owner === 'Alice');
-
-    expect(bobPart?.state.accounts).toHaveLength(1);
-    expect(bobPart?.state.accounts[0].holdings).toHaveLength(1);
-    expect(bobPart?.state.accounts[0].holdings![0].symbol).toBe('FSKAX');
-    expect(alicePart?.state.accounts[0].holdings).toBeUndefined();
-
-    const remerged = mergePersistedSyncedStates(parts);
-    const bobAcc = remerged.accounts.find((a) => a.id === 'acc_bob_ira');
+    const bobAcc = synced.accounts.find((a) => a.id === 'acc_bob_ira');
+    const aliceAcc = synced.accounts.find((a) => a.id === 'acc_alice_chk');
     expect(bobAcc?.holdings).toHaveLength(1);
+    expect(bobAcc?.holdings![0].symbol).toBe('FSKAX');
     expect(bobAcc?.holdings![0].marketValue).toBe(12500);
+    expect(aliceAcc?.holdings).toBeUndefined();
 
     // Also verify PWA stateSplit round-trip preserves holdings
     const demo = createDemoState(new Date('2026-06-01T12:00:00Z'));
     const extractedSynced = extractSyncedState(demo);
     const extractedUser = extractUserState(demo);
-    const clientParts = splitSyncedState(extractedSynced, extractedUser);
-    const clientMerged = mergeSyncedStates(clientParts);
-    const recomposed = composeAppState(clientMerged, extractedUser);
+    const recomposed = composeAppState(extractedSynced, extractedUser);
     const demoInv = recomposed.accounts.find((a) => a.id === 'sf_inv_03');
     expect(demoInv?.holdings?.length).toBeGreaterThan(0);
 

@@ -2,11 +2,8 @@ import { createGitHubStore } from './githubStore.js';
 import { fetchSp500Ytd } from './market.js';
 import {
   buildSimpleFinAccountsRequest,
-  mergePersistedSyncedStates,
   resolvePersistedOwners,
   runSimpleFinSyncOnSplitState,
-  syncedFileForOwner,
-  type PersistedOwnerSyncedPart,
   type PersistedSyncedState,
   type PersistedUserState,
 } from './sync.js';
@@ -66,9 +63,7 @@ const DATA_DIR = 'finpulse-pwa';
 /**
  * GitHub Actions refresh runner (single `synced.json`):
  * 1. Pulls `user.json` (read-only — it owns account ownership and the owner
- *    list) and `synced.json` from `finpulse-pwa/` in the data repo (falling
- *    back to merging legacy per-owner `synced-<owner>.json` files if
- *    `synced.json` does not exist yet).
+ *    list) and `synced.json` from `finpulse-pwa/` in the data repo.
  * 2. Re-fetches King County Assessor valuations for every property account in
  *    the combined state.
  * 3. Syncs SimpleFIN and pushes the combined `synced.json` with a bumped
@@ -97,40 +92,11 @@ async function main(): Promise<void> {
     : null;
 
   const owners = resolvePersistedOwners(userHint);
-  let prevSynced: PersistedSyncedState | null = pulledSynced?.state
+  const prevSynced: PersistedSyncedState | null = pulledSynced?.state
     ? (pulledSynced.state as unknown as PersistedSyncedState)
     : null;
-  let prevRevision =
+  const prevRevision =
     prevSynced && typeof prevSynced.revision === 'number' ? prevSynced.revision : 0;
-
-  if (!prevSynced) {
-    // Migration fallback: merge legacy per-owner `synced-<owner>.json` files
-    // so historical transactions, snapshots, and property valuations carry over.
-    console.log(
-      `[Refresh] ${syncedPath} not found; checking legacy per-owner files for: ${owners.join(', ')}...`
-    );
-    const partPulls = await Promise.all(
-      owners.map((owner) =>
-        createGitHubStore({
-          repo,
-          token,
-          filePath: dataPath(syncedFileForOwner(owner, owners)),
-        }).pull()
-      )
-    );
-    const parts: PersistedOwnerSyncedPart[] = owners.flatMap((owner, i) =>
-      partPulls[i]?.state
-        ? [{ owner, state: partPulls[i]!.state as unknown as PersistedSyncedState }]
-        : []
-    );
-    if (parts.length > 0) {
-      prevSynced = mergePersistedSyncedStates(parts);
-      prevRevision = parts.reduce(
-        (sum, part) => sum + (typeof part.state.revision === 'number' ? part.state.revision : 0),
-        0
-      );
-    }
-  }
 
   console.log(`[Refresh] Owners: ${owners.join(', ')}`);
 
