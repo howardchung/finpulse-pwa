@@ -77,8 +77,8 @@ export interface PropertyMeta {
 }
 
 /**
- * Latest King County Assessor valuation for a property, stored in the owning
- * user's `synced-<owner>.json` by the daily refresh job keyed by manual account id.
+ * Latest King County Assessor valuation for a property, stored in `synced.json`
+ * by the refresh job keyed by manual account id.
  */
 export interface PropertyValuation {
   pin: string;
@@ -234,11 +234,9 @@ export interface AccountOverride {
 }
 
 /**
- * Raw SimpleFIN-synced data for ONE owner, stored in `synced-<owner>.json`
- * (e.g. `synced-default.json`) on the GitHub `data` branch. Written exclusively
- * by the daily GitHub Actions refresh job. Accounts in these files carry no
- * `owner` — ownership lives in `user.json` (`accountOverrides` /
- * `manualAccounts`) and determines which owner's file an account belongs to.
+ * Raw SimpleFIN-synced data for all owners, stored in `synced.json` in the
+ * GitHub data repo. Written exclusively by the GitHub Actions refresh job.
+ * Account ownership lives in `user.json` (`accountOverrides` / `manualAccounts`).
  */
 export interface SyncedState {
   version: number;
@@ -257,10 +255,9 @@ export interface SyncedState {
 
 /**
  * User-authored settings, overrides, rules, and manual entries stored in `user.json`
- * on the GitHub `data` branch. Written exclusively by the PWA. This is also the
+ * in the GitHub data repo. Written exclusively by the PWA. This is also the
  * sole owner of account ownership: `accountOverrides` (synced accounts) and
- * `manualAccounts[].owner` (manual accounts) determine each account's owner and
- * therefore which per-owner `synced-<owner>.json` file it lands in.
+ * `manualAccounts[].owner` (manual accounts).
  */
 export interface UserState {
   version: number;

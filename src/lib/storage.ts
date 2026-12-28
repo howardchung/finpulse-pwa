@@ -6,6 +6,7 @@ import {
   isGitHubConfigured,
   pullGitHubJson,
   pushGitHubUserState,
+  SYNCED_DATA_FILE,
   USER_DATA_FILE,
 } from './githubClient';
 import {
@@ -75,9 +76,8 @@ export interface ServerStateResult {
   state: AppState | null;
   revision?: number;
   /**
-   * Change-detection fingerprint for the synced files (not a single file's
-   * revision): the sum of the per-owner `synced-<owner>.json` revisions.
-   * Any owner's file being bumped by the daily refresh changes the sum.
+   * Revision of `synced.json` (or the sum of legacy per-owner
+   * `synced-<owner>.json` revisions during migration).
    */
   syncedRevision?: number;
 }
@@ -98,36 +98,44 @@ export async function fetchServerState(): Promise<ServerStateResult> {
     throw new Error('GitHub sync not configured');
   }
 
-  // user.json first: it owns account ownership (accountOverrides/manualAccounts)
-  // and the owner list that determines which per-owner synced files exist.
-  const userPull = await pullGitHubJson<UserState>(USER_DATA_FILE);
+  const [userPull, syncedPull] = await Promise.all([
+    pullGitHubJson<UserState>(USER_DATA_FILE),
+    pullGitHubJson<SyncedState>(SYNCED_DATA_FILE),
+  ]);
   const userData: UserState | null = userPull?.data ?? null;
   const effectiveUser: UserState = userData ?? createDefaultUserState();
 
-  const owners = resolveSyncedOwners(effectiveUser);
-  const partPulls = await Promise.all(
-    owners.map((owner) => pullGitHubJson<SyncedState>(syncedFileForOwner(owner, owners)))
-  );
-  const parts: OwnerSyncedPart[] = owners.flatMap((owner, i) =>
-    partPulls[i]?.data ? [{ owner, state: partPulls[i]!.data }] : []
-  );
-
   let effectiveSynced: SyncedState;
   let syncedRevision: number;
-  if (parts.length > 0) {
-    effectiveSynced = mergeSyncedStates(parts);
-    syncedRevision = parts.reduce(
-      (sum, part) => sum + (typeof part.state.revision === 'number' ? part.state.revision : 0),
-      0
-    );
+  if (syncedPull?.data) {
+    effectiveSynced = syncedPull.data;
+    syncedRevision = typeof syncedPull.data.revision === 'number' ? syncedPull.data.revision : 0;
   } else {
-    // No per-owner synced files (fresh deployment): compose from user.json
-    // alone over an empty synced state, unless user.json is missing too.
-    if (!userData) {
-      return { exists: false, state: null };
+    // Migration fallback: if `synced.json` has not been written yet, merge
+    // legacy per-owner `synced-<owner>.json` files.
+    const owners = resolveSyncedOwners(effectiveUser);
+    const partPulls = await Promise.all(
+      owners.map((owner) => pullGitHubJson<SyncedState>(syncedFileForOwner(owner, owners)))
+    );
+    const parts: OwnerSyncedPart[] = owners.flatMap((owner, i) =>
+      partPulls[i]?.data ? [{ owner, state: partPulls[i]!.data }] : []
+    );
+
+    if (parts.length > 0) {
+      effectiveSynced = mergeSyncedStates(parts);
+      syncedRevision = parts.reduce(
+        (sum, part) => sum + (typeof part.state.revision === 'number' ? part.state.revision : 0),
+        0
+      );
+    } else {
+      // No synced files (fresh deployment): compose from user.json alone over
+      // an empty synced state, unless user.json is missing too.
+      if (!userData) {
+        return { exists: false, state: null };
+      }
+      effectiveSynced = EMPTY_SYNCED_STATE;
+      syncedRevision = 0;
     }
-    effectiveSynced = EMPTY_SYNCED_STATE;
-    syncedRevision = 0;
   }
 
   const composed = composeAppState(effectiveSynced, effectiveUser);

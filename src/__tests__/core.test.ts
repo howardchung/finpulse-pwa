@@ -2405,7 +2405,34 @@ describe('per-owner synced split (synced-<owner>.json, ownership in user.json)',
     );
   };
 
-  it('fetchServerState prefers per-owner synced files and sums their revisions', async () => {
+  it('fetchServerState reads single synced.json when present and ignores legacy per-owner files', async () => {
+    const demo = createDemoState(new Date('2026-06-15T12:00:00Z'));
+    const caseyAcc = { ...demo.accounts[0], owner: 'Casey' };
+    const howardAcc = { ...demo.accounts[1], owner: 'Howard' };
+    const state = { ...demo, accounts: [caseyAcc, howardAcc] };
+    const user = { ...extractUserState(state), revision: 9, owners: ['Casey'] };
+    const synced = extractSyncedState(state);
+    stubGitHubFiles({
+      'finpulse-pwa/user.json': user,
+      'finpulse-pwa/synced.json': { ...synced, revision: 12, snapshots: [] },
+      'finpulse-pwa/synced-default.json': { ...synced, revision: 3, accounts: [], transactions: [], snapshots: [] },
+    });
+    try {
+      const res = await fetchServerState();
+      expect(res.exists).toBe(true);
+      expect(res.revision).toBe(9);
+      expect(res.syncedRevision).toBe(12);
+      expect(res.state?.accounts.map((a) => a.id).sort()).toEqual(
+        [caseyAcc.id, howardAcc.id].sort()
+      );
+      expect(res.state?.accounts.find((a) => a.id === caseyAcc.id)?.owner).toBe('Casey');
+      expect(res.state?.accounts.find((a) => a.id === howardAcc.id)?.owner).toBe('Default');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('fetchServerState falls back to legacy per-owner synced files when synced.json is absent', async () => {
     const demo = createDemoState(new Date('2026-06-15T12:00:00Z'));
     const caseyAcc = { ...demo.accounts[0], owner: 'Casey' };
     const howardAcc = { ...demo.accounts[1], owner: 'Howard' };

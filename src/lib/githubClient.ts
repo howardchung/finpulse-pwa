@@ -325,7 +325,7 @@ async function fetchGitHubBlobBase64(
   return blob.content;
 }
 
-/** Per-owner synced files are `synced-default.json` for the default user (stable across renames) and `synced-<owner>.json` otherwise (see `syncedFileForOwner` in stateSplit). */
+export const SYNCED_DATA_FILE = 'synced.json';
 export const USER_DATA_FILE = 'user.json';
 
 const cachedFileShas = new Map<string, string>();
