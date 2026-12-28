@@ -393,6 +393,30 @@ describe('Analytics & Net Worth', () => {
     expect(incomeByMerch.find((r) => r.merchant === 'Store')).toBeUndefined();
   });
 
+  it('includes refund-only expense categories and merchants as negative spend totals', () => {
+    const transactions: Transaction[] = [
+      makeTx('t1', -200, 'groceries', 'Market'),
+      makeTx('t2', 45, 'shopping', 'Boutique'), // standalone refund in an expense category
+    ];
+
+    const byCat = aggregateByCategory(transactions, DEFAULT_CATEGORIES, 'expense');
+    const byMerch = aggregateByMerchant(transactions, DEFAULT_CATEGORIES, 'expense');
+
+    const shopping = byCat.find((r) => r.categoryId === 'shopping');
+    expect(shopping?.total).toBe(-45);
+    expect(shopping?.count).toBe(1);
+    expect(shopping?.transactions.map((t) => t.id)).toEqual(['t2']);
+
+    const boutique = byMerch.find((r) => r.merchant === 'Boutique');
+    expect(boutique?.total).toBe(-45);
+    expect(boutique?.count).toBe(1);
+    expect(boutique?.transactions.map((t) => t.id)).toEqual(['t2']);
+
+    // Grand total nets the refund against other spending
+    expect(byCat.reduce((s, r) => s + r.total, 0)).toBe(155);
+    expect(byMerch.reduce((s, r) => s + r.total, 0)).toBe(155);
+  });
+
   it('excludes business categories from category and merchant aggregations including splits', () => {
     const businessIds = getBusinessCategoryIds(DEFAULT_CATEGORIES);
     expect(businessIds.has('business_fixed')).toBe(true);

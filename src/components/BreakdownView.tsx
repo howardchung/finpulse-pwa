@@ -6,6 +6,7 @@ import {
   Cell,
   Pie,
   PieChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -85,9 +86,22 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
     [filteredTxs, state.categories, aggregationOptions]
   );
 
+  // Pie charts cannot meaningfully render zero/negative slices; net-credit
+  // categories remain visible in the ranked table and grand total.
+  const pieCategoryRows = useMemo(
+    () => categoryRows.filter((r) => r.total > 0).slice(0, 10),
+    [categoryRows]
+  );
+
   const merchantRows = useMemo(
     () => aggregateByMerchant(filteredTxs, state.categories, 'expense', aggregationOptions),
     [filteredTxs, state.categories, aggregationOptions]
+  );
+
+  const chartMerchantRows = useMemo(() => merchantRows.slice(0, 20), [merchantRows]);
+  const hasNegativeMerchant = useMemo(
+    () => chartMerchantRows.some((r) => r.total < 0),
+    [chartMerchantRows]
   );
 
   const grandTotal = useMemo(
@@ -143,7 +157,10 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
               Spending Aggregation — {groupBy === 'category' ? 'By Category' : 'By Merchant'}
             </h3>
             <p className="card-subtitle num" style={{ fontSize: 14 }}>
-              Total: <strong>{formatCurrency(grandTotal)}</strong>
+              Total:{' '}
+              <strong className={grandTotal < 0 ? 'text-emerald' : undefined}>
+                {formatCurrency(grandTotal)}
+              </strong>
               {totalBudget > 0 && totalBudgetPct !== null ? (
                 <>
                   {' '}
@@ -244,36 +261,56 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
             }}
           >
             {groupBy === 'category' ? (
-              <ResponsiveContainer>
-                <PieChart>
-                  <Pie
-                    data={categoryRows.slice(0, 10)}
-                    dataKey="total"
-                    nameKey="name"
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={68}
-                    outerRadius={112}
-                    paddingAngle={2}
-                  >
-                    {categoryRows.slice(0, 10).map((entry) => (
-                      <Cell key={entry.categoryId} fill={entry.color} />
-                    ))}
-                  </Pie>
-                  <Tooltip formatter={(val) => formatCurrency(Number(val))} />
-                </PieChart>
-              </ResponsiveContainer>
+              pieCategoryRows.length > 0 ? (
+                <ResponsiveContainer>
+                  <PieChart>
+                    <Pie
+                      data={pieCategoryRows}
+                      dataKey="total"
+                      nameKey="name"
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={68}
+                      outerRadius={112}
+                      paddingAngle={2}
+                    >
+                      {pieCategoryRows.map((entry) => (
+                        <Cell key={entry.categoryId} fill={entry.color} />
+                      ))}
+                    </Pie>
+                    <Tooltip formatter={(val) => formatCurrency(Number(val))} />
+                  </PieChart>
+                </ResponsiveContainer>
+              ) : (
+                <div
+                  className="text-muted"
+                  style={{
+                    height: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: 13,
+                  }}
+                >
+                  No net-positive spending categories in this timeframe.
+                </div>
+              )
             ) : (
               <ResponsiveContainer>
                 <BarChart
-                  data={merchantRows.slice(0, 20)}
+                  data={chartMerchantRows}
                   layout="vertical"
                   margin={{ left: 10, right: 20 }}
                 >
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" horizontal={false} />
                   <XAxis
                     type="number"
-                    tickFormatter={(v) => `$${v >= 1000 ? `${(v / 1000).toFixed(1)}k` : v}`}
+                    tickFormatter={(v) => {
+                      const n = Number(v);
+                      const sign = n < 0 ? '-' : '';
+                      const abs = Math.abs(n);
+                      return `${sign}$${abs >= 1000 ? `${(abs / 1000).toFixed(1)}k` : abs}`;
+                    }}
                     tick={{ fontSize: 11, fill: '#64748b' }}
                   />
                   <YAxis
@@ -282,10 +319,14 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
                     width={135}
                     tick={{ fontSize: 11, fill: '#334155' }}
                   />
+                  {hasNegativeMerchant && <ReferenceLine x={0} stroke="#94a3b8" />}
                   <Tooltip formatter={(val) => formatCurrency(Number(val))} />
                   <Bar dataKey="total" name="Total" radius={[0, 4, 4, 0]}>
-                    {merchantRows.slice(0, 20).map((entry) => (
-                      <Cell key={entry.merchant} fill={entry.primaryCategoryColor} />
+                    {chartMerchantRows.map((entry) => (
+                      <Cell
+                        key={entry.merchant}
+                        fill={entry.total < 0 ? '#10b981' : entry.primaryCategoryColor}
+                      />
                     ))}
                   </Bar>
                 </BarChart>
@@ -327,6 +368,14 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
                               <span className="cat-dot" style={{ background: row.color }} />
                               {row.name}
+                              {row.total < 0 && (
+                                <span
+                                  className="text-emerald"
+                                  style={{ fontSize: 11, fontWeight: 500 }}
+                                >
+                                  Net credit
+                                </span>
+                              )}
                             </div>
                             {budgetPct !== null && scaledBudget !== null && (
                               <div style={{ marginTop: 6, width: '100%' }}>
@@ -355,7 +404,10 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
                             )}
                           </td>
                           <td className="text-right num text-muted">{row.count}</td>
-                          <td className="text-right num" style={{ fontWeight: 700 }}>
+                          <td
+                            className={`text-right num${row.total < 0 ? ' text-emerald' : ''}`}
+                            style={{ fontWeight: 700 }}
+                          >
                             {formatCurrency(row.total)}
                           </td>
                         </tr>
@@ -373,7 +425,17 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
                         }
                       >
                         <td>
-                          <div style={{ fontWeight: 600 }}>{row.merchant}</div>
+                          <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
+                            {row.merchant}
+                            {row.total < 0 && (
+                              <span
+                                className="text-emerald"
+                                style={{ fontSize: 11, fontWeight: 500 }}
+                              >
+                                Net credit
+                              </span>
+                            )}
+                          </div>
                           <div style={{ fontSize: 11, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 5 }}>
                             <span
                               className="cat-dot"
@@ -383,7 +445,10 @@ export const BreakdownView: React.FC<BreakdownViewProps> = ({
                           </div>
                         </td>
                         <td className="text-right num text-muted">{row.count}</td>
-                        <td className="text-right num" style={{ fontWeight: 700 }}>
+                        <td
+                          className={`text-right num${row.total < 0 ? ' text-emerald' : ''}`}
+                          style={{ fontWeight: 700 }}
+                        >
                           {formatCurrency(row.total)}
                         </td>
                       </tr>

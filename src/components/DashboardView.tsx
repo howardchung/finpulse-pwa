@@ -405,7 +405,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <span className="cat-dot" style={{ background: cat.color }} />
                       {cat.name}
                     </span>
-                    <span className="num" style={{ fontWeight: 600 }}>
+                    <span
+                      className={`num${cat.total < 0 ? ' text-emerald' : ''}`}
+                      style={{ fontWeight: 600 }}
+                    >
                       {formatCurrency(cat.total)}{' '}
                       <span className="text-muted" style={{ fontWeight: 400, fontSize: 11 }}>
                         ({cat.percentOfTotal}%)
@@ -415,7 +418,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <div className="progress-track">
                     <div
                       className="progress-fill"
-                      style={{ width: `${Math.min(100, cat.percentOfTotal)}%`, background: cat.color }}
+                      style={{
+                        width: `${Math.max(0, Math.min(100, cat.percentOfTotal))}%`,
+                        background: cat.color,
+                      }}
                     />
                   </div>
                 </div>
