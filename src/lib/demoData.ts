@@ -1,6 +1,6 @@
 import type { Account, AppState, CategoryRule, NetWorthSnapshot, Transaction } from '../types';
 import { DEFAULT_CATEGORIES, matchCategory, normalizeMerchant } from './categories';
-import { DEFAULT_TAX_CONFIG } from './tax';
+import { DEFAULT_TAX_CONFIG, getDefaultTaxYear } from './tax';
 
 const DEMO_RULES: CategoryRule[] = [
   ['dividend', 'investment_inc'],
@@ -338,7 +338,7 @@ export function createDemoState(referenceDate: Date = new Date()): AppState {
     snapshots,
     taxConfig: {
       ...DEFAULT_TAX_CONFIG,
-      taxYear: referenceDate.getFullYear() === 2025 ? 2025 : 2026,
+      taxYear: getDefaultTaxYear(referenceDate),
     },
   };
 }

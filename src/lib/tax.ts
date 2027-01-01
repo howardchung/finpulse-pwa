@@ -80,6 +80,14 @@ export function getTaxParamsForYear(year: number): { year: number; params: YearT
   return { year: fallbackYear, params: TAX_PARAMS[fallbackYear] };
 }
 
+export function getDefaultTaxYear(referenceDate: Date = new Date()): number {
+  const year = referenceDate.getFullYear();
+  return (
+    AVAILABLE_TAX_YEARS.find((y) => y <= year) ??
+    AVAILABLE_TAX_YEARS[AVAILABLE_TAX_YEARS.length - 1]
+  );
+}
+
 export interface YtdTaxMetrics {
   w2Income: number;
   freelanceIncome: number;
@@ -146,7 +154,7 @@ export interface FederalTaxEstimate {
 }
 
 export const DEFAULT_TAX_CONFIG: TaxConfig = {
-  taxYear: 2026,
+  taxYear: getDefaultTaxYear(),
   filingStatus: 'single',
   annualizeYtd: true,
   useTrackedIncome: true,

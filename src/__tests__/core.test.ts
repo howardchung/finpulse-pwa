@@ -25,6 +25,7 @@ import {
   calculateFederalTax,
   DEFAULT_TAX_CONFIG,
   extractYtdTaxMetrics,
+  getDefaultTaxYear,
   getTaxParamsForYear,
 } from '../lib/tax';
 import { createDemoState } from '../lib/demoData';
@@ -1143,6 +1144,17 @@ describe('Federal Tax Estimator', () => {
     expect(est2027.standardDeduction).toBe(33200);
     expect(est2027.taxableIncome).toBe(166800);
     expect(est2027.marginalRate).toBe(0.22);
+  });
+
+  it('defaults taxYear to the current year capped to available tax parameter years', () => {
+    const latest = AVAILABLE_TAX_YEARS[0];
+    const earliest = AVAILABLE_TAX_YEARS[AVAILABLE_TAX_YEARS.length - 1];
+    expect(getDefaultTaxYear(new Date(2025, 5, 1))).toBe(2025);
+    expect(getDefaultTaxYear(new Date(2026, 5, 1))).toBe(2026);
+    expect(getDefaultTaxYear(new Date(2027, 0, 1))).toBe(2027);
+    expect(getDefaultTaxYear(new Date(latest + 5, 0, 1))).toBe(latest);
+    expect(getDefaultTaxYear(new Date(earliest - 5, 0, 1))).toBe(earliest);
+    expect(DEFAULT_TAX_CONFIG.taxYear).toBe(getDefaultTaxYear());
   });
 
   it('handles Short-Term & Long-Term Capital Gains and caps net Capital Losses at $3,000', () => {
