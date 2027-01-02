@@ -562,6 +562,7 @@ export function computeInvestmentYtdPerformance(
 ): InvestmentYtdSummary {
   const year = referenceDate.getFullYear();
   const yearStart = `${year}-01-01`;
+  const yearEnd = `${year}-12-31`;
   const yearStartMs = new Date(year, 0, 1).getTime();
   const refMs = Math.max(yearStartMs + 86400000, referenceDate.getTime());
   const totalPeriodMs = refMs - yearStartMs;
@@ -622,13 +623,17 @@ export function computeInvestmentYtdPerformance(
   const ytdReturnPct =
     avgCapital > 0 ? Math.round((ytdGainDollar / avgCapital) * 10000) / 100 : 0;
 
-  // Build YTD comparison series against S&P 500
+  // Build YTD comparison series against S&P 500 (strictly scoped to current calendar year)
   const dateMap = new Map<string, { investmentsPct: number | null; sp500Pct: number | null }>();
 
+  const ytdSp500Series = sp500Series.filter(
+    (pt) => pt.date >= yearStart && pt.date <= yearEnd
+  );
+
   const spPoints =
-    sp500Series.length > 55
-      ? sp500Series.filter((_, i) => i === 0 || i === sp500Series.length - 1 || i % 5 === 0)
-      : sp500Series;
+    ytdSp500Series.length > 55
+      ? ytdSp500Series.filter((_, i) => i === 0 || i === ytdSp500Series.length - 1 || i % 5 === 0)
+      : ytdSp500Series;
 
   for (const pt of spPoints) {
     dateMap.set(pt.date, { investmentsPct: null, sp500Pct: pt.pctReturn });
@@ -639,13 +644,14 @@ export function computeInvestmentYtdPerformance(
   ).padStart(2, '0')}`;
 
   const startDateAnchor = spPoints[0]?.date || yearStart;
-  const endDateAnchor = spPoints[spPoints.length - 1]?.date || todayStr;
+  const lastSpDate = spPoints[spPoints.length - 1]?.date;
+  const endDateAnchor = lastSpDate && lastSpDate > todayStr ? lastSpDate : todayStr;
 
   const recordedInvPoints = new Map<string, number>();
   recordedInvPoints.set(startDateAnchor, 0);
 
   for (const s of snapshots) {
-    if (s.date >= yearStart && typeof s.investments === 'number' && ytdStartValue > 0) {
+    if (s.date >= yearStart && s.date <= yearEnd && typeof s.investments === 'number' && ytdStartValue > 0) {
       const snapMs = new Date(`${s.date}T12:00:00`).getTime();
       const elapsedRatio = Math.min(1, Math.max(0, (snapMs - yearStartMs) / totalPeriodMs));
       const contribToDate = usedManualContributions

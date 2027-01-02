@@ -120,6 +120,7 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
 
   // S&P 500 YTD benchmark state
   const [sp500, setSp500] = useState<{
+    year?: number;
     basePrice: number;
     currentPrice: number;
     ytdReturnPct: number;
@@ -138,6 +139,7 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
   useEffect(() => {
     let cancelled = false;
     fetchSp500YtdFromGitHub<{
+      year?: number;
       basePrice: number;
       currentPrice: number;
       ytdReturnPct: number;
@@ -238,12 +240,26 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
     ]
   );
 
+  const currentYearSp500 = useMemo(() => {
+    if (!sp500) return null;
+    const yearPrefix = `${invYtd.year}-`;
+    const hasCurrentYearPoints = sp500.series.some((pt) => pt.date.startsWith(yearPrefix));
+    return sp500.year === invYtd.year || hasCurrentYearPoints ? sp500 : null;
+  }, [sp500, invYtd.year]);
+
   const relativeToSp500 =
-    sp500 !== null ? Math.round((invYtd.ytdReturnPct - sp500.ytdReturnPct) * 100) / 100 : null;
+    currentYearSp500 !== null
+      ? Math.round((invYtd.ytdReturnPct - currentYearSp500.ytdReturnPct) * 100) / 100
+      : null;
 
   const invYtdChartData = useMemo(
     () => invYtd.series.map((p) => ({ ...p, time: parseIsoDateLocal(p.date) })),
     [invYtd.series]
+  );
+
+  const sp500ChartPointCount = useMemo(
+    () => invYtdChartData.filter((p) => p.sp500Pct !== null).length,
+    [invYtdChartData]
   );
 
   const series = useMemo(
@@ -554,18 +570,26 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
             <div className="kpi-label">S&amp;P 500 (^GSPC) YTD</div>
             <div
               className={`kpi-value num ${
-                sp500 && sp500.ytdReturnPct >= 0 ? 'text-emerald' : sp500 ? 'text-rose' : ''
+                currentYearSp500 && currentYearSp500.ytdReturnPct >= 0
+                  ? 'text-emerald'
+                  : currentYearSp500
+                  ? 'text-rose'
+                  : ''
               }`}
             >
               {sp500Loading
                 ? 'Loading...'
+                : currentYearSp500
+                ? `${currentYearSp500.ytdReturnPct >= 0 ? '+' : ''}${formatPercent(currentYearSp500.ytdReturnPct)}`
                 : sp500
-                ? `${sp500.ytdReturnPct >= 0 ? '+' : ''}${formatPercent(sp500.ytdReturnPct)}`
+                ? '—'
                 : 'Unavailable'}
             </div>
             <div className="kpi-meta num">
-              {sp500
-                ? `${sp500.basePrice.toLocaleString()} → ${sp500.currentPrice.toLocaleString()}`
+              {currentYearSp500
+                ? `${currentYearSp500.basePrice.toLocaleString()} → ${currentYearSp500.currentPrice.toLocaleString()}`
+                : sp500
+                ? `Awaiting ${invYtd.year} trading data`
                 : sp500Error || 'Live benchmark'}
             </div>
           </div>
@@ -627,7 +651,7 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
                 name="S&P 500 (% YTD)"
                 stroke="#10b981"
                 strokeWidth={2}
-                dot={false}
+                dot={sp500ChartPointCount === 1 ? { r: 3 } : false}
                 connectNulls
               />
               <Line

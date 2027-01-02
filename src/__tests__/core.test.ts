@@ -29,6 +29,7 @@ import {
   getTaxParamsForYear,
 } from '../lib/tax';
 import { createDemoState } from '../lib/demoData';
+import { fetchSp500Ytd } from '../../scripts/market';
 import { fetchServerState } from '../lib/storage';
 import { inferAccountPretax, mergeSimpleFinPayload } from '../lib/simplefin';
 import {
@@ -679,6 +680,123 @@ describe('Analytics & Net Worth', () => {
     expect(res.ytdGainDollar).toBe(10000);
     expect(res.netContributions).toBe(20000);
     expect(res.ytdReturnPct).toBeCloseTo(9.09, 2);
+  });
+
+  it('excludes prior-year S&P 500 points and anchors YTD series to current calendar year', () => {
+    const accounts = [
+      {
+        id: 'inv_1',
+        name: 'Brokerage',
+        institution: 'Vanguard',
+        currency: 'USD',
+        balance: 102000,
+        balanceDate: 1798848000,
+        type: 'investment' as const,
+      },
+    ];
+    // Simulate Jan 2, 2027 when sp500-ytd.json still holds 2026 series points
+    const resStale = computeInvestmentYtdPerformance(
+      accounts,
+      [],
+      [{ date: '2027-01-01', totalAssets: 100000, totalLiabilities: 0, netWorth: 100000, investments: 100000 }],
+      [
+        { date: '2026-01-02', close: 6850, pctReturn: 0.07 },
+        { date: '2026-12-31', close: 7265.61, pctReturn: 6.14 },
+      ],
+      undefined,
+      undefined,
+      new Date(2027, 0, 2)
+    );
+    expect(resStale.year).toBe(2027);
+    expect(resStale.series.map((p) => p.date)).toEqual(['2027-01-01', '2027-01-02']);
+    expect(resStale.series.every((p) => p.sp500Pct === null)).toBe(true);
+    expect(resStale.series[0].investmentsPct).toBe(0);
+    expect(resStale.series[1].investmentsPct).toBe(2);
+
+    // Simulate Jan 2, 2027 with the 2027-01-01 0% anchor from fetchSp500Ytd
+    const resAnchored = computeInvestmentYtdPerformance(
+      accounts,
+      [],
+      [{ date: '2027-01-01', totalAssets: 100000, totalLiabilities: 0, netWorth: 100000, investments: 100000 }],
+      [{ date: '2027-01-01', close: 7265.61, pctReturn: 0 }],
+      undefined,
+      undefined,
+      new Date(2027, 0, 2)
+    );
+    expect(resAnchored.series).toEqual([
+      { date: '2027-01-01', investmentsPct: 0, sp500Pct: 0 },
+      { date: '2027-01-02', investmentsPct: 2, sp500Pct: null },
+    ]);
+  });
+
+  it('fetchSp500Ytd anchors at 0% for the new year before the first trading session', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        chart: {
+          result: [
+            {
+              meta: {
+                regularMarketPrice: 7265.61,
+                chartPreviousClose: 6845.5,
+              },
+              timestamp: [
+                Math.floor(Date.UTC(2026, 0, 2, 14, 30) / 1000),
+                Math.floor(Date.UTC(2026, 11, 31, 14, 30) / 1000),
+              ],
+              indicators: {
+                quote: [{ close: [6858.47, 7265.61] }],
+              },
+            },
+          ],
+        },
+      }),
+    });
+
+    const res = await fetchSp500Ytd(
+      mockFetch as unknown as typeof fetch,
+      new Date('2027-01-02T15:00:00Z')
+    );
+    expect(res.year).toBe(2027);
+    expect(res.basePrice).toBe(7265.61);
+    expect(res.currentPrice).toBe(7265.61);
+    expect(res.ytdReturnPct).toBe(0);
+    expect(res.series).toEqual([{ date: '2027-01-01', close: 7265.61, pctReturn: 0 }]);
+  });
+
+  it('fetchSp500Ytd filters out prior-year points once current-year trading begins', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        chart: {
+          result: [
+            {
+              meta: {
+                regularMarketPrice: 7338.27,
+                chartPreviousClose: 7265.61,
+              },
+              timestamp: [
+                Math.floor(Date.UTC(2026, 11, 31, 14, 30) / 1000),
+                Math.floor(Date.UTC(2027, 0, 4, 14, 30) / 1000),
+              ],
+              indicators: {
+                quote: [{ close: [7265.61, 7338.27] }],
+              },
+            },
+          ],
+        },
+      }),
+    });
+
+    const res = await fetchSp500Ytd(
+      mockFetch as unknown as typeof fetch,
+      new Date('2027-01-04T21:30:00Z')
+    );
+    expect(res.year).toBe(2027);
+    expect(res.basePrice).toBe(7265.61);
+    expect(res.currentPrice).toBe(7338.27);
+    expect(res.ytdReturnPct).toBe(1);
+    expect(res.series).toEqual([{ date: '2027-01-04', close: 7338.27, pctReturn: 1 }]);
   });
 });
 
